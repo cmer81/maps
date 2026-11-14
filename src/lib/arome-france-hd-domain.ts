@@ -5,9 +5,9 @@ import { AROME_FRANCE_HD_DOMAIN } from '$lib/constants';
 import { getModelsBucketUrl } from '$lib/runtime-env';
 
 /** Domaine AROME France HD métropole **haute résolution**, servi depuis le bucket
- *  maison Infoclimat. Grille 2801×1791 à 0.01° (~1,3 km, métropole, lon −12→16,
+ *  maison Infoclimat. Grille 2801×1791 à 0.01° (~1,1 km, métropole, lon −12→16,
  *  lat 37.5→55.4) — identique à l'AROME France HD d'Open-Meteo
- *  (`meteofrance_arome_france_hd`), mais produit/hébergé en propre. Horizon ~53 h
+ *  (`meteofrance_arome_france_hd`), mais produit/hébergé en propre. Horizon 51 h
  *  horaire, runs toutes les 3 h. Regroupé dans le sélecteur sous le groupe partagé
  *  « AROME France (Infoclimat) » (voir `arome-france-domain.ts`). */
 const aromeFranceHdDomain: Domain = {

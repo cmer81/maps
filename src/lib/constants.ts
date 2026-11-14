@@ -28,7 +28,7 @@ export const AROME_FRANCE_CONVECTION_DOMAIN = 'arome_france_convection';
  *  d'Open-Meteo (`meteofrance_arome_france*`). */
 export const AROME_FRANCE_DOMAIN = 'arome_france';
 
-/** Pseudo-domaine AROME France HD métropole **haute résolution** (0,01° ≈ 1,3 km),
+/** Pseudo-domaine AROME France HD métropole **haute résolution** (0,01° ≈ 1,1 km),
  *  servi depuis le bucket maison Infoclimat. Même grille que l'AROME France HD
  *  d'Open-Meteo (`meteofrance_arome_france_hd`, 2801×1791) mais produit/hébergé en
  *  propre — le suffixe sans préfixe `meteofrance_` lève la collision. */
@@ -410,9 +410,9 @@ export const MODEL_DESCRIPTIONS: Record<string, string> = {
 	arome_france:
 		'Infoclimat · 0,025° (~2,5 km), France métropole · surface · ~51 h · émagramme (sondage)',
 	arome_france_hd:
-		'Infoclimat · 0,01° (~1,3 km), France métropole · surface haute résolution · ~2 j',
+		'Infoclimat · 0,01° (~1,1 km), France métropole · surface haute résolution · ~51 h',
 	meteofrance_arome_france_hd_15min:
-		'Météo-France · 0,01° (~1,3 km), France · pas 15 min · court terme (~6 h)',
+		'Météo-France · 0,01° (~1,1 km), France · pas 15 min · court terme (~6 h)',
 	meteofrance_arome_france0025_15min:
 		'Météo-France · 0,025° (~2,5 km), France · vent multi-niveaux · pas 15 min · court terme (~6 h)',
 	meteofrance_arome_france0025:
