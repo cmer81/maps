@@ -10,11 +10,16 @@
 	import { METADATA_REFRESH_INTERVAL, MILLISECONDS_PER_MINUTE } from '$lib/constants';
 	import { getInitialMetaData } from '$lib/metadata';
 
+	const preview =
+		import.meta.env.DEV &&
+		typeof window !== 'undefined' &&
+		new URLSearchParams(location.search).has('storm-preview');
 	let { children } = $props();
 
 	let metaDataInterval: ReturnType<typeof setInterval>;
 	let updateNowInterval: ReturnType<typeof setTimeout> | undefined;
 	onMount(() => {
+		if (preview) return;
 		// Dark mode forcé : écrase toute préférence claire persistée (mode-watcher@1.1.0
 		// n'a pas de prop « forced » ; defaultMode ne s'applique qu'au premier chargement).
 		setMode('dark');
@@ -42,5 +47,11 @@
 	mobileOffset={{ bottom: '85px' }}
 />
 
-{@render children()}
+{#if import.meta.env.DEV && preview}
+	{#await import('$lib/components/weather-ai/storm-preview.svelte') then component}
+		<component.default />
+	{/await}
+{:else}
+	{@render children()}
+{/if}
 <ModeWatcher defaultMode="dark" track={false} />
