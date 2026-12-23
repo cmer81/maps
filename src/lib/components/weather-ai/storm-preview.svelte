@@ -12,8 +12,8 @@
 		mention,
 		palette,
 		phases,
-		readStorms,
-		scale
+		scale,
+		stormSelection
 	} from '$lib/weather-ai/storms';
 
 	let target: HTMLDivElement;
@@ -21,8 +21,12 @@
 	let run = $state.raw<StormRun>();
 	let hour = $state(6);
 	let threshold = $state(80);
-	let error = $state('');
-	let pending = 0;
+	let error = $state(false);
+	const selection = stormSelection((next, failed) => {
+		run = next;
+		error = failed;
+		hour = 6;
+	});
 	onMount(() => {
 		setWorkerUrl(worker);
 		const map = new Map({
@@ -78,54 +82,43 @@
 			source = map.getSource<GeoJSONSource>('storms');
 		});
 		return () => {
-			pending++;
+			selection.clear();
 			map.remove();
 		};
 	});
 	$effect(() => {
-		source?.setData(
-			run ? frame(run, hour, threshold) : { type: 'FeatureCollection', features: [] }
-		);
+		source?.setData(frame(run, hour, threshold));
 	});
-	async function open(files: FileList | null) {
-		const id = ++pending;
-		run = undefined;
-		error = '';
-		try {
-			const list = Array.from(files ?? []);
-			const tracks = list.find((f) => f.name === 'storms.json'),
-				wind = list.find((f) => f.name === 'wind.json');
-			if (!tracks || !wind || list.length !== 2 || tracks.size > 500000 || wind.size > 1000000)
-				throw new Error();
-			const next = await readStorms(await tracks.text(), new Uint8Array(await wind.arrayBuffer()));
-			if (id === pending) {
-				hour = 6;
-				run = next;
-			}
-		} catch {
-			if (id === pending)
-				error = 'Sélectionnez ensemble storms.json et wind.json du même cycle privé complet.';
-		}
-	}
 </script>
 
 <div class="preview">
 	<div class="storm-map" bind:this={target}></div>
 	<aside>
 		<h1>Dépressions européennes</h1>
-		<p>Recette privée · Aucun cône qualifié</p>
+		<p>Rejeu privé · Aucun cône qualifié</p>
 		<a href="https://vigilance.meteofrance.fr/" target="_blank" rel="noreferrer">{mention}</a>
 		<label
-			>Fichiers locaux · storms.json et wind.json
+			>Sélectionner les trois fichiers locaux
 			<input
 				type="file"
 				multiple
 				accept=".json"
-				onchange={(e) => open(e.currentTarget.files)}
+				onchange={(e) => {
+					const files = Array.from(e.currentTarget.files ?? []);
+					e.currentTarget.value = '';
+					void selection.open(files);
+				}}
 			/></label
 		>
-		{#if error}<p role="alert">{error}</p>{/if}
+		<p>
+			Cycle CPU · storms.json, wind.json et report.json<br />Miroir Gold · storms.json, part-0.json
+			et le reçu .private.json du cycle
+		</p>
+		{#if error}<p role="alert">
+				Fichiers incomplets ou incompatibles. Les deux couches sont masquées.
+			</p>{/if}
 		{#if run}
+			<button type="button" onclick={selection.clear}>Retirer les deux couches</button>
 			<p>Cycle {run.init.replace('T', ' ').slice(0, 16)} UTC</p>
 			<label
 				>Validité {run.leads[hour / 6 - 1].valid_time.replace('T', ' ').slice(0, 16)} UTC · +{hour} h
@@ -213,6 +206,7 @@
 		min-height: 44px;
 		accent-color: #175c75;
 	}
+	button,
 	input[type='file'],
 	select {
 		border: 1px solid #8a9ca2;

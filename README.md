@@ -57,6 +57,17 @@ npm run dev
 
 L'app tourne par défaut sur `http://localhost:5173`.
 
+### Rejouer un cycle privé de dépressions européennes
+
+Avec `npm run dev`, ouvrir `/?storm-preview` en local. Réunir les trois fichiers d’une même recette Weather AI dans un dossier privé hors du site et les sélectionner ensemble.
+
+- Pour `scripts.storms.private_cycle`, choisir `storms.json`, `wind.json` et `report.json`.
+- Pour `scripts.storms.private_gold`, choisir `storms.json`, le `part-0.json` du produit `europe-strong-wind-members` et le reçu final `<run_id>.private.json`.
+
+Le lecteur compare les deux SHA-256 aux preuves locales. Utiliser des copies de confiance, car les reçus ne sont pas signés. Les URI du catalogue privé ne sont jamais ouvertes. La carte montre les douze échéances de +6 à +72 h du cycle choisi, y compris pour un rejeu historique. Les fichiers ne définissent aucune durée de validité pour un affichage en direct.
+
+Une nouvelle sélection, une erreur ou le bouton « Retirer les deux couches » efface ensemble les trajectoires et le vent. Le lecteur est absent du build public.
+
 ### Activer les cumuls (worker local)
 
 Les variables `*_sum_Nh` ne s'affichent dans le sélecteur que si le worker est joignable. Démarrer le worker dans un terminal séparé :

@@ -1,4 +1,4 @@
-// Lecture privée des sorties de scripts.storms.private_cycle. Aucune requête au portail.
+// Lecture privée des sorties de private_cycle et private_gold. Aucune requête au portail.
 export const mention =
 	'Produit expérimental. La vigilance météorologique de Météo-France est la seule référence officielle.';
 export const phases = {
@@ -22,8 +22,9 @@ type Storm = {
 	storm_id: string;
 	official_name: null;
 	public_term: string;
-	cone: { available: boolean };
-	members: { member: number; seed: number; track: Point[] }[];
+	cone: { available: boolean; reason: string };
+	presence: { lead_hours: number; members: number }[];
+	members: { member: number; seed: number; end_reason: string; track: Point[] }[];
 };
 type Lead = {
 	lead_hours: number;
@@ -38,12 +39,39 @@ function check(ok: unknown): asserts ok {
 function bounded(x: number, min: number, max: number) {
 	return Number.isFinite(x) && x >= min && x <= max;
 }
-export async function readStorms(text: string, bytes: Uint8Array<ArrayBuffer>): Promise<StormRun> {
-	const t = JSON.parse(text);
+async function sha256(bytes: ArrayBuffer) {
 	const digest = await crypto.subtle.digest('SHA-256', bytes);
-	const hash = Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, '0')).join('');
-	check(t.strong_wind.available === true && t.strong_wind.sha256 === hash);
-	const w = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+	return Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, '0')).join('');
+}
+
+function decode(bytes: ArrayBuffer) {
+	return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+}
+
+function required(files: readonly File[], name: string, max: number) {
+	const file = files.find((f) => f.name === name);
+	check(file && file.size > 0 && file.size <= max);
+	return file;
+}
+
+// Les URI Gold sont des identifiants à comparer. Elles ne sont jamais ouvertes.
+export async function readStorms(files: readonly File[]): Promise<StormRun> {
+	check(files.length === 3);
+	const gold = files.some((f) => f.name === 'part-0.json');
+	const tracks = required(files, 'storms.json', 500000);
+	const wind = required(files, gold ? 'part-0.json' : 'wind.json', 1000000);
+	const [trackBytes, windBytes] = await Promise.all([tracks.arrayBuffer(), wind.arrayBuffer()]);
+	const t = decode(trackBytes),
+		w = decode(windBytes);
+	const [tracksHash, windHash] = await Promise.all([sha256(trackBytes), sha256(windBytes)]);
+	const day = t.init_time.slice(0, 10);
+	const prefix = 's3://wai-gold/products/run_date=' + day + '/run_id=' + t.run_id;
+	const windUri = prefix + '/product_id=europe-strong-wind-members/part-0.json';
+	check(
+		t.strong_wind.available === true &&
+			t.strong_wind.sha256 === windHash &&
+			t.strong_wind.uri === windUri
+	);
 	check(
 		t.schema_version === 'storm-tracks-product/1.1.0' &&
 			t.product_id === 'europe-storm-tracks' &&
@@ -78,6 +106,11 @@ export async function readStorms(text: string, bytes: Uint8Array<ArrayBuffer>): 
 				doc.alert_authority === false &&
 				doc.experimental === true &&
 				doc.mention === mention &&
+				doc.domain.lat_min === 25 &&
+				doc.domain.lat_max === 72 &&
+				doc.domain.lon_min === -45 &&
+				doc.domain.lon_max === 40 &&
+				doc.official_reference.label === 'Vigilance météorologique de Météo-France' &&
 				doc.official_reference.url === 'https://vigilance.meteofrance.fr/'
 		);
 		check(
@@ -100,6 +133,7 @@ export async function readStorms(text: string, bytes: Uint8Array<ArrayBuffer>): 
 	);
 	const valid = (hour: number) =>
 		new Date(Date.parse(t.init_time) + 3600000 * hour).toISOString().replace('.000', '');
+	check(valid(0) === t.init_time);
 	const leads: Lead[] = w.leads;
 	check(Array.isArray(leads) && leads.length === 12);
 	for (const [i, l] of leads.entries()) {
@@ -121,7 +155,7 @@ export async function readStorms(text: string, bytes: Uint8Array<ArrayBuffer>): 
 	check(
 		Array.isArray(storms) &&
 			storms.length <= 4 &&
-			new Set(storms.map((s) => s.storm_id)).size === storms.length
+			storms.every((s, i) => i === 0 || s.storm_id > storms[i - 1].storm_id)
 	);
 	for (const storm of storms) {
 		// Le producteur privé ne rattache aucun nom. Une évolution exige une revue.
@@ -129,7 +163,9 @@ export async function readStorms(text: string, bytes: Uint8Array<ArrayBuffer>): 
 			/^wai-etc:\d{10}:[1-4]$/.test(storm.storm_id) &&
 				storm.public_term === 'dépression' &&
 				storm.official_name === null &&
-				storm.cone.available === false
+				storm.cone.available === false &&
+				storm.cone.reason === 'no_qualified_extratropical_table' &&
+				Object.keys(storm.cone).length === 2
 		);
 		check(Array.isArray(storm.members) && storm.members.length === 3);
 		for (const [i, m] of storm.members.entries()) {
@@ -138,7 +174,9 @@ export async function readStorms(text: string, bytes: Uint8Array<ArrayBuffer>): 
 					m.seed === 20260822 + i &&
 					Array.isArray(m.track) &&
 					m.track.length > 0 &&
-					m.track.length <= 13
+					(m.track.length === 13
+						? m.end_reason === 'end_of_fields'
+						: m.track.length < 13 && ['lost', 'filled', 'left_domain'].includes(m.end_reason))
 			);
 			for (const [k, p] of m.track.entries()) {
 				check(
@@ -148,8 +186,11 @@ export async function readStorms(text: string, bytes: Uint8Array<ArrayBuffer>): 
 						bounded(p.lon, -45, 40)
 				);
 				check(
-					bounded(p.mslp_min_hpa, 800, 1090) &&
-						(p.structure_label === null || Object.hasOwn(phases, p.structure_label))
+					bounded(p.mslp_min_hpa, 850, 1090) &&
+						(p.structure_label === null ||
+							(k > 0 &&
+								typeof p.structure_label === 'string' &&
+								Object.hasOwn(phases, p.structure_label)))
 				);
 				check(
 					k === 0
@@ -166,14 +207,154 @@ export async function readStorms(text: string, bytes: Uint8Array<ArrayBuffer>): 
 				);
 			}
 		}
+		check(
+			Array.isArray(storm.presence) &&
+				storm.presence.length === Math.max(...storm.members.map((m) => m.track.length))
+		);
+		for (const [i, p] of storm.presence.entries()) {
+			check(
+				p.lead_hours === 6 * i &&
+					p.members === storm.members.filter((m) => m.track.length > i).length
+			);
+		}
 	}
+	const proof = required(files, gold ? t.run_id + '.private.json' : 'report.json', 500000);
+	checkReceipt(await proof.arrayBuffer(), gold, t, { prefix, windUri, tracksHash, windHash });
 	return { storms, leads, init: t.init_time };
 }
 
-export function frame(run: StormRun, hour: number, threshold: number): GeoJSON.FeatureCollection {
+function digest(value: unknown) {
+	return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+}
+function validPublication(value: unknown, init: string) {
+	return (
+		typeof value === 'string' &&
+		/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/i.test(value) &&
+		Date.parse(value) >= Date.parse(init) &&
+		new Date(value).toISOString().slice(0, 19) === value.slice(0, 19).toUpperCase()
+	);
+}
+
+// Les deux producteurs privés livrent des preuves différentes pour un même couple de produits.
+function checkReceipt(
+	proof: ArrayBuffer,
+	gold: boolean,
+	t: {
+		run_id: string;
+		snapshot_id: string;
+		init_time: string;
+		product_id: string;
+		member_seeds: number[];
+		storms: Storm[];
+	},
+	expected: { prefix: string; windUri: string; tracksHash: string; windHash: string }
+) {
+	const { prefix, windUri, tracksHash, windHash } = expected;
+	const { storms } = t;
+	const day = t.init_time.slice(0, 10);
+	const report = decode(proof);
+	const src = report.sources;
+	check(
+		report.public_delivery_allowed === false &&
+			src.run_id === t.run_id &&
+			src.snapshot_id === t.snapshot_id &&
+			src.init_time_utc === t.init_time &&
+			digest(src['input.nc'])
+	);
+	check(Array.isArray(src.members) && src.members.length === 3);
+	for (const [i, m] of src.members.entries()) {
+		check(m.run_id === t.run_id + (i ? '-m' + i : '') && m.seed === t.member_seeds[i]);
+	}
+	for (const key of ['raw_forecast.npz', 'run.json']) {
+		const hashes = new Set<string>();
+		for (const member of src.members) {
+			check(digest(member[key]));
+			hashes.add(member[key]);
+		}
+		check(hashes.size === 3);
+	}
+	if (gold) {
+		const c = report.catalog_preview;
+		check(
+			report.mention === mention && report.wind.uri === windUri && report.wind.sha256 === windHash
+		);
+		check(
+			c.schema_version === '1.0.0' &&
+				c.experimental === true &&
+				c.run_id === t.run_id &&
+				c.catalog_id === 'storms-catalog-' + t.run_id &&
+				c.catalog_uri === prefix + '/storms-catalog.json' &&
+				c.run_date === day &&
+				validPublication(c.published_at, t.init_time) &&
+				Array.isArray(c.products) &&
+				c.products.length === 1
+		);
+		const [entry] = c.products;
+		check(
+			entry.experimental === true &&
+				entry.run_id === t.run_id &&
+				entry.snapshot_id === t.snapshot_id &&
+				entry.product_id === t.product_id &&
+				entry.valid_time === t.init_time &&
+				entry.sha256 === tracksHash &&
+				entry.uri === prefix + '/product_id=europe-storm-tracks/storms.json' &&
+				entry.lineage_uri ===
+					's3://wai-bronze/run-manifests/run_date=' + day + '/' + t.run_id + '.json' &&
+				typeof entry.license_notice === 'string' &&
+				entry.license_notice.trim() &&
+				typeof entry.attribution === 'string' &&
+				entry.attribution.trim()
+		);
+	} else {
+		check(
+			report.run_id === t.run_id &&
+				report.snapshot_id === t.snapshot_id &&
+				report.init_time === t.init_time &&
+				report.sha256['storms.json'] === tracksHash &&
+				report.sha256['wind.json'] === windHash &&
+				report.systems === storms.length &&
+				Object.keys(report.members_at_72h).length === storms.length
+		);
+		for (const storm of storms) {
+			check(
+				report.members_at_72h[storm.storm_id] ===
+					storm.members.filter((m) => m.track.length === 13).length
+			);
+		}
+	}
+}
+
+// Un remplacement invalide immédiatement la lecture en cours et les deux couches.
+export function stormSelection(show: (run: StormRun | undefined, failed: boolean) => void) {
+	let pending = 0;
+	function clear() {
+		pending++;
+		show(undefined, false);
+	}
+	return {
+		clear,
+		async open(files: readonly File[]) {
+			clear();
+			const id = pending;
+			try {
+				const run = await readStorms(files);
+				if (id === pending) show(run, false);
+			} catch {
+				if (id === pending) show(undefined, true);
+			}
+		}
+	};
+}
+
+export function frame(
+	run: StormRun | undefined,
+	hour: number,
+	threshold: number
+): GeoJSON.FeatureCollection {
 	const features: GeoJSON.Feature[] = [];
-	const lead = run.leads.find((l) => l.lead_hours === hour);
-	check(lead && [60, 80, 100].includes(threshold));
+	const lead = run?.leads.find((l) => l.lead_hours === hour);
+	if (!run || !lead || ![60, 80, 100].includes(threshold))
+		return { type: 'FeatureCollection', features };
 	lead.members_above[threshold].forEach((count, i) => {
 		if (!count) return;
 		const x = (i % 86) - 45.5,
