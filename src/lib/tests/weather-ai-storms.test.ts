@@ -1,7 +1,17 @@
 import { createHash } from 'node:crypto';
-import { expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 
-import { type StormRun, frame, mention, readStorms, stormSelection } from '../weather-ai/storms';
+import { stormIdentities } from '../../../vite.config';
+import {
+	type StormRun,
+	frame,
+	mention,
+	readStorms,
+	stormLabel,
+	stormSelection
+} from '../weather-ai/storms';
+
+afterEach(() => vi.unstubAllEnvs());
 
 const init_time = '2026-11-12T00:00:00Z';
 const common = {
@@ -44,7 +54,7 @@ function system() {
 	return {
 		storm_id: 'wai-etc:2026111200:1',
 		public_term: 'dépression',
-		official_name: null,
+		official_name: null as null | { name: string; named_by: string; reference: string },
 		cone: { available: false, reason: 'no_qualified_extratropical_table' },
 		members,
 		presence: [
@@ -180,6 +190,96 @@ function files({ t, w } = products()) {
 		]
 	};
 }
+// Données fictives, sans bulletin réel. La table relue de Weather AI est vide.
+const fictional = {
+	storm_id: system().storm_id,
+	official_name: { name: 'Fictif', named_by: 'AEMET', reference: 'TEST FICTIF' },
+	public_term: 'tempête'
+};
+const former = {
+	storm_id: 'ecmwf-tf:2026:99Z',
+	official_name: { ...fictional.official_name, named_by: 'Agence fictive' },
+	public_term: 'dépression'
+};
+const annual = 'storm-tracks-product/1.2.0';
+const projected = JSON.stringify({
+	[fictional.storm_id]: fictional,
+	'wai-etc:2026111200:2': former
+});
+
+test('seule la projection vide est épinglée et aucune identité ne passe au build', async () => {
+	expect(stormIdentities('serve', 'development')).toBe('{}');
+	expect(stormIdentities('build', 'development', projected)).toBe('{}');
+	expect(stormIdentities('build', 'production', projected)).toBe('{}');
+	const refused = stormIdentities('serve', 'development', projected);
+	expect(refused).toBe('null');
+	vi.stubEnv('WAI_STORM_IDENTITIES', refused);
+	await expect(
+		readStorms(files(products([{ ...system(), ...fictional }])).gold())
+	).rejects.toThrow();
+});
+
+test('sans rattachement relu, ni le nom ni une identité d’agence ne font foi', async () => {
+	for (const identity of [
+		fictional,
+		former,
+		{ ...former, official_name: null },
+		{ storm_id: 'atcf:TEST' }
+	]) {
+		const pair = products([{ ...system(), ...identity }]);
+		if (identity.storm_id === former.storm_id) pair.t.schema_version = annual;
+		await expect(readStorms(files(pair).cpu())).rejects.toThrow();
+	}
+	const pair = products([system()]);
+	pair.t.schema_version = annual;
+	await expect(readStorms(files(pair).gold())).rejects.toThrow();
+	expect(stormLabel(system(), 0)).toEqual('Dépression 1');
+});
+test('recette fictive mixte, version annuelle et vocabulaire de l’ADR pour CPU et Gold', async () => {
+	vi.stubEnv('WAI_STORM_IDENTITIES', projected);
+	const pair = products([
+		{ ...system(), ...former },
+		{ ...system(), ...fictional }
+	]);
+	await expect(readStorms(files(pair).cpu())).rejects.toThrow();
+	pair.t.schema_version = annual;
+	const data = files(pair);
+	for (const group of [data.cpu(), data.gold()]) {
+		const run = await readStorms(group);
+		expect(run.storms.map(stormLabel)).toEqual(['Dépression, ex-Fictif', 'Tempête Fictif']);
+	}
+	vi.stubEnv('WAI_STORM_STAGING', 'true');
+	await expect(readStorms(data.gold())).rejects.toThrow();
+});
+test('les anciens identifiants d’agence fictifs restent en 1.1.0', async () => {
+	for (const storm_id of ['atcf:TEST', 'ecmwf-tf:TEST']) {
+		const identity = { ...former, storm_id };
+		vi.stubEnv('WAI_STORM_IDENTITIES', JSON.stringify({ [system().storm_id]: identity }));
+		const pair = products([{ ...system(), ...identity }]);
+		expect((await readStorms(files(pair).gold())).storms[0]).toMatchObject(identity);
+		pair.t.schema_version = annual;
+		await expect(readStorms(files(pair).gold())).rejects.toThrow();
+	}
+});
+test('un rattachement fictif exige l’identité intégrale, sans retour à l’identifiant interne', async () => {
+	vi.stubEnv('WAI_STORM_IDENTITIES', projected);
+	const named = { ...system(), ...fictional };
+	expect((await readStorms(files(products([named])).cpu())).storms[0]).toEqual(named);
+	for (const mismatch of [
+		system(),
+		{ ...system(), storm_id: 'wai-etc:2026111200:2' },
+		{ ...named, public_term: 'dépression' },
+		{ ...named, storm_id: 'wai-etc:2026111200:3' },
+		...[
+			{ name: 'Autre' },
+			{ named_by: 'IPMA' },
+			{ reference: 'AUTRE TEST' },
+			{ extra: 'fictif' }
+		].map((edit) => ({ ...named, official_name: { ...named.official_name, ...edit } }))
+	])
+		await expect(readStorms(files(products([mismatch])).gold())).rejects.toThrow();
+});
+
 test('rejoue les deux sorties privées, même sans dépression à 72 h', async () => {
 	const data = files();
 	for (const group of [data.cpu(), data.gold()]) {

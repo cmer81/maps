@@ -20,10 +20,12 @@ type Point = {
 	deepening_24h_hpa: number | null;
 	structure_label: keyof typeof phases | null;
 };
-type Storm = {
+type Identity = {
 	storm_id: string;
-	official_name: null;
+	official_name: { name: string; named_by: string; reference: string } | null;
 	public_term: string;
+};
+type Storm = Identity & {
 	cone: { available: boolean; reason: string };
 	presence: { lead_hours: number; members: number }[];
 	members: { member: number; seed: number; end_reason: string; track: Point[] }[];
@@ -35,6 +37,40 @@ type Lead = {
 	members_above: Record<number, number[]>;
 };
 export type StormRun = { storms: Storm[]; leads: Lead[]; init: string };
+export function stormLabel({ official_name, public_term }: Identity, index: number) {
+	if (!official_name) return 'Dépression ' + (index + 1);
+	return (public_term === 'tempête' ? 'Tempête ' : 'Dépression, ex-') + official_name.name;
+}
+
+// Le rattachement et le vocabulaire proviennent de Weather AI, jamais des fichiers sélectionnés.
+function checkIdentities(storms: Storm[], version: string) {
+	const annual = storms.some((s) => /^ecmwf-tf:[0-9]{4}:[0-9]{2}[A-Z]$/.test(s.storm_id));
+	check(version === (annual ? 'storm-tracks-product/1.2.0' : 'storm-tracks-product/1.1.0'));
+	const table: Record<string, Identity> = JSON.parse(import.meta.env.WAI_STORM_IDENTITIES ?? '{}');
+	check(table);
+	for (const { storm_id: id, official_name: name, public_term } of storms) {
+		const row = Object.values(table).find((r) => r.storm_id === id);
+		if (!row) {
+			check(
+				typeof id === 'string' &&
+					/^wai-etc:\d{10}:[1-4]$/.test(id) &&
+					!Object.hasOwn(table, id) &&
+					name === null &&
+					public_term === 'dépression'
+			);
+			continue;
+		}
+		check(
+			name &&
+				row.official_name &&
+				Object.keys(name).length === 3 &&
+				name.name === row.official_name.name &&
+				name.named_by === row.official_name.named_by &&
+				name.reference === row.official_name.reference &&
+				public_term === row.public_term
+		);
+	}
+}
 function check(ok: unknown): asserts ok {
 	if (!ok) throw new Error('Produits incompatibles ou incomplets');
 }
@@ -75,11 +111,7 @@ export async function readStorms(files: readonly File[]): Promise<StormRun> {
 			t.strong_wind.sha256 === windHash &&
 			t.strong_wind.uri === windUri
 	);
-	check(
-		t.schema_version === 'storm-tracks-product/1.1.0' &&
-			t.product_id === 'europe-storm-tracks' &&
-			t.system_family === 'midlatitude_storm'
-	);
+	check(t.product_id === 'europe-storm-tracks' && t.system_family === 'midlatitude_storm');
 	check(
 		w.schema_version === 'storm-strong-wind-product/1.0.0' &&
 			w.product_id === 'europe-strong-wind-members' &&
@@ -160,13 +192,10 @@ export async function readStorms(files: readonly File[]): Promise<StormRun> {
 			storms.length <= 4 &&
 			storms.every((s, i) => i === 0 || s.storm_id > storms[i - 1].storm_id)
 	);
+	checkIdentities(storms, t.schema_version);
 	for (const storm of storms) {
-		// Le producteur privé ne rattache aucun nom. Une évolution exige une revue.
 		check(
-			/^wai-etc:\d{10}:[1-4]$/.test(storm.storm_id) &&
-				storm.public_term === 'dépression' &&
-				storm.official_name === null &&
-				storm.cone.available === false &&
+			storm.cone.available === false &&
 				storm.cone.reason === 'no_qualified_extratropical_table' &&
 				Object.keys(storm.cone).length === 2
 		);

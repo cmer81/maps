@@ -68,6 +68,22 @@ Le lecteur compare les deux SHA-256 aux preuves locales. Utiliser des copies de 
 
 Une nouvelle sélection, une erreur ou le bouton « Retirer les deux couches » efface ensemble les trajectoires et le vent. Le lecteur est absent du build public.
 
+Le rattachement des noms reste vide (Weather AI `a5bd2b1`, ADR 0005). En développement, seuls les noms, services, références et identifiants de la table relue peuvent être affichés. La version 1.2.0 exige au moins un identifiant annuel `ecmwf-tf:AAAA:NNX`. Tous les autres cycles restent en 1.1.0.
+
+Lors d’une révision de la table, produire la projection en mémoire dans le dépôt Weather AI relu, avec son environnement Python. Vérifier son SHA-256 et faire relire la modification de l’empreinte dans `vite.config.ts` avant de lancer `npm run dev` dans le dépôt des cartes depuis le même terminal. Ne pas enregistrer de copie dans le site.
+
+```bash
+WAI_STORM_IDENTITIES=$(python - <<'PY'
+import json
+from scripts.storms import official_names, storm_product
+rows = {k: {**v, "public_term": storm_product.public_term(v["official_name"])}
+        for k, v in official_names.load().items()}
+print(json.dumps(rows, sort_keys=True, ensure_ascii=False, separators=(",", ":")))
+PY
+) && export WAI_STORM_IDENTITIES
+printf '%s' "$WAI_STORM_IDENTITIES" | shasum -a 256
+```
+
 Sur l’URL de version [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/) de la branche `feat/europe-storm-preview`, ouvrir `/?storm-preview`. Cet aperçu de recette accepte uniquement les deux empreintes du jeu fictif de `tests/test_storms_private_cycle.py::test_replay` de Weather AI, avec le reçu correspondant. Aucun fichier météo n’est intégré au site. Ne sélectionner aucune donnée réelle. Vérifier les trois seuils, l’échéance suivante, le refus d’un fichier altéré et le retrait des deux couches. Sans le paramètre de recette, la carte habituelle reste affichée.
 
 ### Activer les cumuls (worker local)

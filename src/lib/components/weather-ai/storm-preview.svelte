@@ -13,6 +13,7 @@
 		palette,
 		phases,
 		scale,
+		stormLabel,
 		stormSelection
 	} from '$lib/weather-ai/storms';
 
@@ -141,7 +142,9 @@
 			</div>
 			<p>Nombre de membres atteignant le seuil. Le modèle ne fournit pas de rafales locales.</p>
 			{#each run.storms as storm, n (storm.storm_id)}
-				<h2>Dépression {n + 1} · {storm.members.filter((m) => m.track[hour / 6]).length} sur 3</h2>
+				<h2>
+					{stormLabel(storm, n)} · {storm.members.filter((m) => m.track[hour / 6]).length} sur 3
+				</h2>
 				{#each storm.members as member (member.member)}
 					{@const point = member.track[hour / 6]}
 					<p>
