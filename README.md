@@ -68,6 +68,8 @@ Le lecteur compare les deux SHA-256 aux preuves locales. Utiliser des copies de 
 
 Une nouvelle sélection, une erreur ou le bouton « Retirer les deux couches » efface ensemble les trajectoires et le vent. Le lecteur est absent du build public.
 
+Sur l’URL de version [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/) de la branche `feat/europe-storm-preview`, ouvrir `/?storm-preview`. Cet aperçu de recette accepte uniquement les deux empreintes du jeu fictif de `tests/test_storms_private_cycle.py::test_replay` de Weather AI, avec le reçu correspondant. Aucun fichier météo n’est intégré au site. Ne sélectionner aucune donnée réelle. Vérifier les trois seuils, l’échéance suivante, le refus d’un fichier altéré et le retrait des deux couches. Sans le paramètre de recette, la carte habituelle reste affichée.
+
 ### Activer les cumuls (worker local)
 
 Les variables `*_sum_Nh` ne s'affichent dans le sélecteur que si le worker est joignable. Démarrer le worker dans un terminal séparé :

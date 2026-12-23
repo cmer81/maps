@@ -95,7 +95,11 @@
 	<div class="storm-map" bind:this={target}></div>
 	<aside>
 		<h1>Dépressions européennes</h1>
-		<p>Rejeu privé · Aucun cône qualifié</p>
+		{#if import.meta.env.WAI_STORM_STAGING}
+			<p><strong>Simulation sur données fictives</strong> · Aucune prévision réelle</p>
+		{:else}
+			<p>Rejeu privé · Aucun cône qualifié</p>
+		{/if}
 		<a href="https://vigilance.meteofrance.fr/" target="_blank" rel="noreferrer">{mention}</a>
 		<label
 			>Sélectionner les trois fichiers locaux

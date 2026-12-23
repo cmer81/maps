@@ -1,4 +1,6 @@
 // Lecture privée des sorties de private_cycle et private_gold. Aucune requête au portail.
+import { syntheticProducts } from './storm-staging';
+
 export const mention =
 	'Produit expérimental. La vigilance météorologique de Météo-France est la seule référence officielle.';
 export const phases = {
@@ -64,6 +66,7 @@ export async function readStorms(files: readonly File[]): Promise<StormRun> {
 	const t = decode(trackBytes),
 		w = decode(windBytes);
 	const [tracksHash, windHash] = await Promise.all([sha256(trackBytes), sha256(windBytes)]);
+	if (import.meta.env.WAI_STORM_STAGING) check(syntheticProducts(tracksHash, windHash));
 	const day = t.init_time.slice(0, 10);
 	const prefix = 's3://wai-gold/products/run_date=' + day + '/run_id=' + t.run_id;
 	const windUri = prefix + '/product_id=europe-strong-wind-members/part-0.json';

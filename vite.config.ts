@@ -55,6 +55,12 @@ export default ({ mode }: { mode: string }) => {
 	};
 
 	return defineConfig({
+		define: {
+			'import.meta.env.WAI_STORM_STAGING': JSON.stringify(
+				process.env.WORKERS_CI === '1' &&
+					process.env.WORKERS_CI_BRANCH === 'feat/europe-storm-preview'
+			)
+		},
 		plugins: [tailwindcss(), sveltekit(), viteServerConfig()],
 		optimizeDeps: {
 			exclude: ['@openmeteo/file-reader', '@openmeteo/file-format-wasm']

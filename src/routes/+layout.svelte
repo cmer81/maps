@@ -9,10 +9,12 @@
 
 	import { METADATA_REFRESH_INTERVAL, MILLISECONDS_PER_MINUTE } from '$lib/constants';
 	import { getInitialMetaData } from '$lib/metadata';
+	import { isStormReview } from '$lib/weather-ai/storm-staging';
 
 	const preview =
-		import.meta.env.DEV &&
+		(import.meta.env.DEV || import.meta.env.WAI_STORM_STAGING) &&
 		typeof window !== 'undefined' &&
+		(import.meta.env.DEV || isStormReview(location.origin)) &&
 		new URLSearchParams(location.search).has('storm-preview');
 	let { children } = $props();
 
@@ -47,7 +49,7 @@
 	mobileOffset={{ bottom: '85px' }}
 />
 
-{#if import.meta.env.DEV && preview}
+{#if (import.meta.env.DEV || import.meta.env.WAI_STORM_STAGING) && preview}
 	{#await import('$lib/components/weather-ai/storm-preview.svelte') then component}
 		<component.default />
 	{/await}
