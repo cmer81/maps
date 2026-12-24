@@ -372,6 +372,15 @@ async function stormBytes(response: Response, signal: AbortSignal) {
 	return bytes.subarray(0, length);
 }
 
+// Le manifeste du récurrent est partitionné par jour d’exécution UTC.
+// Comparer aux trois dates canoniques, sans décaler l’analyse ni ses échéances.
+function stormPartition(runDate: string, init: string) {
+	const cycle = Date.parse(init);
+	return [0, 1, 2].some(
+		(days) => new Date(cycle + days * 86_400_000).toISOString().split('T')[0] === runDate
+	);
+}
+
 /** Lecture indépendante, sans cache des grilles ni récupération d’un cycle antérieur. */
 export async function loadPublicStorms(
 	base: string,
@@ -391,7 +400,7 @@ export async function loadPublicStorms(
 		entry.run_id !== run.runId ||
 		entry.snapshot_id !== run.snapshotId ||
 		entry.valid_time !== run.initTime ||
-		catalog.run_date !== entry.valid_time.slice(0, 10)
+		!stormPartition(catalog.run_date, entry.valid_time)
 	)
 		throw new RunChangedError('tempêtes européennes');
 	signal.throwIfAborted();

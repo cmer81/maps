@@ -322,6 +322,87 @@ describe('Tempêtes européennes publiques', () => {
 		}
 		expect(get(weatherAiStorms)).toBeNull();
 	});
+	// Les deux premières lignes reproduisent les métadonnées publiques des récurrents
+	// du 23 décembre. Toutes les valeurs météorologiques restent synthétiques.
+	it.each([
+		[
+			'2026-12-23T12:00:00Z',
+			'2026-12-23',
+			'2026-12-23T20:46:51Z',
+			'af98ed93d5827ab6f14048f853e4473b961ed2dd8ed89af1bac46a60903bb7c5'
+		],
+		[
+			'2026-12-23T18:00:00Z',
+			'2026-12-24',
+			'2026-12-24T01:12:04Z',
+			'30bd2361d14e58be2748e8b17cf36e67d9541c455ea4096e0aac4744f05e9c2b'
+		],
+		['2026-12-31T18:00:00Z', '2027-01-02', '2027-01-02T01:12:04Z', 'a'.repeat(64)]
+	])(
+		'conserve l’analyse %s pour la partition UTC %s',
+		async (init, run_date, published_at, hash) => {
+			enable();
+			const d = document();
+			d.init_time = init;
+			d.snapshot_id = 'wn2-input-set-sha256-' + hash;
+			d.run_id = 'wn2-oper-' + init.replace(/[-:]/g, '') + '-' + hash.slice(0, 12);
+			const system = d.storms[0];
+			system.storm_id = 'wai-etc:' + init.replace(/[-T:]/g, '').slice(0, 10) + ':1';
+			for (const rows of [
+				d.wind.leads,
+				system.cone.entries,
+				...system.members.map((m) => m.track)
+			]) {
+				for (const row of rows)
+					row.valid_time = new Date(Date.parse(init) + row.lead_hours * 3600000)
+						.toISOString()
+						.replace('.000Z', 'Z');
+			}
+			const { root, entry, raw } = fixture(d);
+			const identity = { run_id: d.run_id, snapshot_id: d.snapshot_id };
+			Object.assign(entry, identity, { valid_time: init });
+			Object.assign(root, { run_id: d.run_id, run_date, published_at });
+			for (const [i, p] of root.produits.entries())
+				Object.assign(p, identity, { valid_time: d.wind.leads[i].valid_time });
+			const request = vi.fn(async () => new Response(raw));
+			vi.stubGlobal('fetch', request);
+			const run = {
+				runId: d.run_id,
+				snapshotId: d.snapshot_id,
+				initTime: init,
+				publishedAt: published_at,
+				available: [],
+				ignored: [],
+				loaded: {}
+			};
+			const pair = await loadPublicStorms(base, run, root, new AbortController().signal);
+			expect(pair?.init).toBe(init);
+			expect(pair?.leads[0].valid_time).toBe(d.wind.leads[0].valid_time);
+			expect(request).toHaveBeenCalledExactlyOnceWith(
+				dataUrl(base, product, init),
+				expect.anything()
+			);
+		}
+	);
+	it('refuse une partition hors de J à J+2 ou non canonique avant tout téléchargement', async () => {
+		enable();
+		const { state, request } = portal();
+		const run = await prepareRun(base, state.root, [], undefined);
+		for (const run_date of [
+			'2026-10-17',
+			'2026-10-21',
+			'2026-10-32',
+			'20261019',
+			'2026-10-19\n',
+			'2026-10-19T00:00:00Z',
+			'2026-10-019'
+		]) {
+			await expect(
+				loadPublicStorms(base, run, { ...state.root, run_date }, new AbortController().signal)
+			).rejects.toThrow();
+		}
+		expect(request.mock.calls.filter(([u]) => u === url)).toHaveLength(0);
+	});
 	it('refuse les écarts de catalogue avant lecture du document', async () => {
 		enable();
 		const { state, request } = portal();
