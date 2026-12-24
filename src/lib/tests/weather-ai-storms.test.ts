@@ -614,19 +614,52 @@ test('une table active distingue une absence de quorum ou un centre hors domaine
 	await expect(load()).rejects.toThrow();
 });
 
-test('un centre à la limite du domaine garde les rayons du plancher de 50 km', async () => {
+test.each([-12, 12])(
+	'accepte le trou à 25° N et %i° calculé par Weather AI sans tracer de point',
+	async (lon) => {
+		const c = coneCase();
+		c.review();
+		// Pour les trois membres confondus, calibration.member_summary obtient 24.999999999999996°.
+		for (const m of c.s.members) Object.assign(m.track[1], { lat: 25, lon });
+		c.cone.entries.shift();
+		const run = await readStorms(c.group());
+		expect(frame(run, 6, 80).features.some((f) => f.properties?.cone)).toBe(false);
+		expect(frame(run, 18, 80).features.some((f) => f.properties?.cone)).toBe(true);
+		for (const m of c.s.members) m.track.length = 2;
+		c.s.presence.length = 2;
+		Object.assign(c.s, {
+			cone: { available: false, reason: 'no_qualified_lead_with_quorum_and_centre_in_domain' }
+		});
+		await expect(readStorms(c.group(true))).resolves.toBeTruthy();
+	}
+);
+
+test('aux quatre bornes, le centre fourni doit être dans le domaine et une entrée intérieure reste obligatoire', async () => {
 	const c = coneCase();
 	c.review();
-	for (const [lat, lon] of [
-		[25, 33],
-		[63, 40]
+	for (const [lat, lon, outsideLat, outsideLon] of [
+		[25, 33, 24.999999999999996, 33],
+		[72, 12, 72.00000000000001, 12],
+		[63, -45, 63, -45.00000000000001],
+		[63, 40, 63, 40.00000000000001]
 	]) {
 		for (const m of c.s.members.slice(0, 2)) Object.assign(m.track[3], { lat, lon });
 		Object.assign(c.cone.entries[1], {
 			centre: { lat, lon },
 			radius_km: { '0.68': 0, '0.90': 100 }
 		});
-		await expect(readStorms(c.group())).resolves.toBeTruthy();
+		const run = await readStorms(c.group());
+		expect(cones.coneAt(run.storms[0].cone, 18)?.centre).toEqual({ lat, lon });
+		c.cone.entries[1].centre = { lat: outsideLat, lon: outsideLon };
+		await expect(readStorms(c.group())).rejects.toThrow();
+		const entry = c.cone.entries.pop()!;
+		for (const m of c.s.members.slice(0, 2))
+			Object.assign(m.track[3], {
+				lat: lat + (lat === 25 ? 1 : -1) * 1e-12,
+				lon: lon + (lon === -45 ? 1 : -1) * 1e-12
+			});
+		await expect(readStorms(c.group())).rejects.toThrow();
+		c.cone.entries.push(entry);
 	}
 });
 

@@ -66,11 +66,7 @@ function distance(p: Position, q: Position) {
 
 // Même barycentre sphérique et même plancher que calibration.member_summary.
 export function memberCentre(points: Position[]) {
-	// Des points confondus ont exactement ce centre, y compris sur la borne du domaine.
-	const first = points[0];
-	if (points.every((p) => p.lat === first.lat && p.lon === first.lon)) {
-		return { centre: { lat: first.lat, lon: first.lon }, scale: 50 };
-	}
+	// Le producteur passe aussi par les vecteurs quand les points sont confondus.
 	let x = 0,
 		y = 0,
 		z = 0;

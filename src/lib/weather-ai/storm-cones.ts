@@ -150,9 +150,16 @@ export function checkCone(
 		const points = members.map((m) => m.track[row.lead_hours / 6]).filter(Boolean);
 		if (points.length < 2) continue;
 		const { centre, scale } = memberCentre(points);
-		if (centre.lat < 25 || centre.lat > 72 || centre.lon < -45 || centre.lon > 40) continue;
-		check(cone.available);
-		const entry = cone.entries[index++];
+		// Python et JS peuvent arrondir de part et d'autre d'une borne, même pour
+		// trois points identiques. Seule la présence de l'entrée est alors ambiguë.
+		// Le centre fourni reste soumis aux bornes strictes ci-dessous.
+		const margin = Math.min(centre.lat - 25, 72 - centre.lat, centre.lon + 45, 40 - centre.lon);
+		const rounding = 180 * Number.EPSILON; // moins de 4 × 10⁻¹⁴ degré
+		const entry = cone.available ? cone.entries[index] : undefined;
+		if (margin < -rounding || (margin <= rounding && entry?.lead_hours !== row.lead_hours))
+			continue;
+		check(entry);
+		index++;
 		shape(
 			entry,
 			'lead_hours',
