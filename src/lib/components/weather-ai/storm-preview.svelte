@@ -6,8 +6,10 @@
 	import 'maplibre-gl/dist/maplibre-gl.css';
 
 	import style from '$lib/basemap/minimal-light.json';
+	import { levels, strokes } from '$lib/weather-ai/storm-cones';
 	import {
 		type StormRun,
+		coneDecision,
 		frame,
 		mention,
 		palette,
@@ -17,12 +19,15 @@
 		stormSelection
 	} from '$lib/weather-ai/storms';
 
+	import StormConeLegend from './storm-cone-legend.svelte';
+
 	let target: HTMLDivElement;
 	let source = $state.raw<GeoJSONSource>();
 	let run = $state.raw<StormRun>();
 	let hour = $state(6);
 	let threshold = $state(80);
 	let error = $state(false);
+	const approved = coneDecision();
 	const selection = stormSelection((next, failed) => {
 		run = next;
 		error = failed;
@@ -65,14 +70,40 @@
 				id: 'paths',
 				type: 'line',
 				source: 'storms',
-				filter: ['==', ['geometry-type'], 'LineString'],
+				filter: ['all', ['==', ['geometry-type'], 'LineString'], ['has', 'color']],
 				paint: { 'line-color': ['get', 'color'], 'line-width': 3, 'line-dasharray': [2, 1] }
 			});
+			if (approved) {
+				map.addLayer({
+					id: 'cone-halo',
+					type: 'line',
+					source: 'storms',
+					filter: ['all', ['==', ['geometry-type'], 'LineString'], ['has', 'cone']],
+					paint: {
+						'line-color': 'white',
+						'line-width': ['match', ['get', 'cone'], '0.90', 7, 4.5],
+						'line-opacity': 0.8
+					}
+				});
+				for (const level of levels) {
+					map.addLayer({
+						id: 'cone-' + level,
+						type: 'line',
+						source: 'storms',
+						filter: ['==', ['get', 'cone'], level],
+						paint: {
+							'line-color': strokes[level],
+							'line-width': level === '0.90' ? 5 : 2.5,
+							...(level === '0.90' ? { 'line-dasharray': [2, 1] } : {})
+						}
+					});
+				}
+			}
 			map.addLayer({
 				id: 'centres',
 				type: 'circle',
 				source: 'storms',
-				filter: ['==', ['geometry-type'], 'Point'],
+				filter: ['all', ['==', ['geometry-type'], 'Point'], ['has', 'color']],
 				paint: {
 					'circle-color': ['get', 'color'],
 					'circle-radius': 6,
@@ -80,6 +111,19 @@
 					'circle-stroke-color': 'white'
 				}
 			});
+			if (approved)
+				map.addLayer({
+					id: 'cone-centre',
+					type: 'circle',
+					source: 'storms',
+					filter: ['==', ['get', 'cone'], 'centre'],
+					paint: {
+						'circle-color': 'white',
+						'circle-radius': 3,
+						'circle-stroke-width': 3,
+						'circle-stroke-color': '#20172d'
+					}
+				});
 			source = map.getSource<GeoJSONSource>('storms');
 		});
 		return () => {
@@ -99,11 +143,13 @@
 		{#if import.meta.env.WAI_STORM_STAGING}
 			<p><strong>Simulation sur données fictives</strong> · Aucune prévision réelle</p>
 		{:else}
-			<p>Rejeu privé · Aucun cône qualifié</p>
+			<p>
+				Rejeu privé · {run?.withTable ? 'Table extratropicale vérifiée' : 'Aucun cône qualifié'}
+			</p>
 		{/if}
 		<a href="https://vigilance.meteofrance.fr/" target="_blank" rel="noreferrer">{mention}</a>
 		<label
-			>Sélectionner les trois fichiers locaux
+			>Sélectionner {approved ? 'les fichiers locaux' : 'les trois fichiers locaux'}
 			<input
 				type="file"
 				multiple
@@ -115,10 +161,11 @@
 				}}
 			/></label
 		>
-		<p>
-			Cycle CPU · storms.json, wind.json et report.json<br />Miroir Gold · storms.json, part-0.json
-			et le reçu .private.json du cycle
-		</p>
+		{#if !run?.withTable}<p>
+				Cycle CPU · storms.json, wind.json et report.json<br />Miroir Gold · storms.json,
+				part-0.json et le reçu .private.json du cycle
+				{#if approved}<br />Pour les cônes, joindre extratropical-cones-v1.json.{/if}
+			</p>{/if}
 		{#if error}<p role="alert">
 				Fichiers incomplets ou incompatibles. Les deux couches sont masquées.
 			</p>{/if}
@@ -145,6 +192,7 @@
 				<h2>
 					{stormLabel(storm, n)} · {storm.members.filter((m) => m.track[hour / 6]).length} sur 3
 				</h2>
+				{#if approved && run.withTable}<StormConeLegend cone={storm.cone} {hour} />{/if}
 				{#each storm.members as member (member.member)}
 					{@const point = member.track[hour / 6]}
 					<p>

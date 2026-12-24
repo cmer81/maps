@@ -86,6 +86,16 @@ printf '%s' "$WAI_STORM_IDENTITIES" | shasum -a 256
 
 Sur l’URL de version [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/) de la branche `feat/europe-storm-preview`, ouvrir `/?storm-preview`. Cet aperçu de recette accepte uniquement les deux empreintes du jeu fictif de `tests/test_storms_private_cycle.py::test_replay` de Weather AI, avec le reçu correspondant. Aucun fichier météo n’est intégré au site. Ne sélectionner aucune donnée réelle. Vérifier les trois seuils, l’échéance suivante, le refus d’un fichier altéré et le retrait des deux couches. Sans le paramètre de recette, la carte habituelle reste affichée.
 
+#### Cônes de position en recette locale
+
+Le verrou est fermé. Seuls les trois fichiers habituels et le motif `no_qualified_extratropical_table` sont recevables. Aucun fichier sélectionné ne peut activer les cônes. La recette Workers conserve ses deux empreintes et le build public exclut le lecteur.
+
+Après qualification de la table extratropicale et décision de Pam, exécuter `from scripts.storms import cone_table; cone_table.active()` dans le Python du dépôt Weather AI relu. Ce contrôle rejoue les preuves et vérifie le SHA-256 de la table contre la dernière décision. Si ce contrôle réussit, faire relire la reprise exacte de `cone_table.activation()` dans `reviewedDecision()` de `src/lib/weather-ai/storm-cones.ts`. À toute révocation ou divergence, remettre cette fonction à `null`, arrêter le serveur local et fermer les pages ouvertes.
+
+Une fois la décision intégrée, joindre en local le fichier original `extratropical-cones-v1.json` aux trois fichiers du cycle avec cônes. Les anciennes recettes sans cône restent lisibles à trois fichiers. Pour chaque échéance qualifiée, le lecteur vérifie les membres, le centre, les rayons WGS84 et les deux drapeaux de sous-couverture. Le trait plein marque le niveau nominal 0,68 et les tirets le niveau 0,90. Un rayon nul correspond au centre seul. Les échéances sans entrée restent vides. Le bouton de retrait efface aussi ces contours.
+
+Pour vérifier ces cas sans lever le verrou, lancer `npm test -- run src/lib/tests/weather-ai-storms.test.ts src/lib/tests/weather-ai-storm-staging.test.ts`. La décision fictive reste confinée aux tests.
+
 ### Activer les cumuls (worker local)
 
 Les variables `*_sum_Nh` ne s'affichent dans le sélecteur que si le worker est joignable. Démarrer le worker dans un terminal séparé :

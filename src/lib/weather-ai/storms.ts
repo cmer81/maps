@@ -1,4 +1,12 @@
 // Lecture privée des sorties de private_cycle et private_gold. Aucune requête au portail.
+import {
+	type StormCone,
+	type VerifiedTable,
+	checkCone,
+	coneFeatures,
+	reviewedDecision,
+	verifiedTable
+} from './storm-cones';
 import { syntheticProducts } from './storm-staging';
 
 export const mention =
@@ -26,7 +34,7 @@ type Identity = {
 	public_term: string;
 };
 type Storm = Identity & {
-	cone: { available: boolean; reason: string };
+	cone: StormCone;
 	presence: { lead_hours: number; members: number }[];
 	members: { member: number; seed: number; end_reason: string; track: Point[] }[];
 };
@@ -36,7 +44,7 @@ type Lead = {
 	members_available: number;
 	members_above: Record<number, number[]>;
 };
-export type StormRun = { storms: Storm[]; leads: Lead[]; init: string };
+export type StormRun = { storms: Storm[]; leads: Lead[]; init: string; withTable: boolean };
 export function stormLabel({ official_name, public_term }: Identity, index: number) {
 	if (!official_name) return 'Dépression ' + (index + 1);
 	return (public_term === 'tempête' ? 'Tempête ' : 'Dépression, ex-') + official_name.name;
@@ -92,9 +100,21 @@ function required(files: readonly File[], name: string, max: number) {
 	return file;
 }
 
+export function coneDecision() {
+	return import.meta.env.DEV && !import.meta.env.WAI_STORM_STAGING ? reviewedDecision() : null;
+}
+
 // Les URI Gold sont des identifiants à comparer. Elles ne sont jamais ouvertes.
 export async function readStorms(files: readonly File[]): Promise<StormRun> {
-	check(files.length === 3);
+	const decision = coneDecision();
+	let table: VerifiedTable | undefined;
+	if (files.length === 4) {
+		check(decision);
+		const bytes = await required(files, 'extratropical-cones-v1.json', 4 * 1024 ** 2).arrayBuffer();
+		const hash = await sha256(bytes);
+		check(hash === decision.table_sha256);
+		table = verifiedTable(decode(bytes), hash, decision);
+	} else check(files.length === 3);
 	const gold = files.some((f) => f.name === 'part-0.json');
 	const tracks = required(files, 'storms.json', 500000);
 	const wind = required(files, gold ? 'part-0.json' : 'wind.json', 1000000);
@@ -194,15 +214,12 @@ export async function readStorms(files: readonly File[]): Promise<StormRun> {
 	);
 	checkIdentities(storms, t.schema_version);
 	for (const storm of storms) {
-		check(
-			storm.cone.available === false &&
-				storm.cone.reason === 'no_qualified_extratropical_table' &&
-				Object.keys(storm.cone).length === 2
-		);
+		check(Object.keys(storm).length === 6);
 		check(Array.isArray(storm.members) && storm.members.length === 3);
 		for (const [i, m] of storm.members.entries()) {
 			check(
-				m.member === i &&
+				Object.keys(m).length === 4 &&
+					m.member === i &&
 					m.seed === 20260822 + i &&
 					Array.isArray(m.track) &&
 					m.track.length > 0 &&
@@ -212,7 +229,8 @@ export async function readStorms(files: readonly File[]): Promise<StormRun> {
 			);
 			for (const [k, p] of m.track.entries()) {
 				check(
-					p.lead_hours === k * 6 &&
+					Object.keys(p).length === 8 &&
+						p.lead_hours === k * 6 &&
 						p.valid_time === valid(k * 6) &&
 						bounded(p.lat, 25, 72) &&
 						bounded(p.lon, -45, 40)
@@ -245,14 +263,22 @@ export async function readStorms(files: readonly File[]): Promise<StormRun> {
 		);
 		for (const [i, p] of storm.presence.entries()) {
 			check(
-				p.lead_hours === 6 * i &&
+				Object.keys(p).length === 2 &&
+					p.lead_hours === 6 * i &&
 					p.members === storm.members.filter((m) => m.track.length > i).length
 			);
 		}
+		checkCone(storm.cone, storm.members, table);
 	}
 	const proof = required(files, gold ? t.run_id + '.private.json' : 'report.json', 500000);
-	checkReceipt(await proof.arrayBuffer(), gold, t, { prefix, windUri, tracksHash, windHash });
-	return { storms, leads, init: t.init_time };
+	checkReceipt(await proof.arrayBuffer(), gold, t, {
+		prefix,
+		windUri,
+		tracksHash,
+		windHash,
+		tableHash: table?.ref.sha256
+	});
+	return { storms, leads, init: t.init_time, withTable: !!table };
 }
 
 function digest(value: unknown) {
@@ -279,12 +305,28 @@ function checkReceipt(
 		member_seeds: number[];
 		storms: Storm[];
 	},
-	expected: { prefix: string; windUri: string; tracksHash: string; windHash: string }
+	expected: {
+		prefix: string;
+		windUri: string;
+		tracksHash: string;
+		windHash: string;
+		tableHash?: string;
+	}
 ) {
 	const { prefix, windUri, tracksHash, windHash } = expected;
 	const { storms } = t;
 	const day = t.init_time.slice(0, 10);
 	const report = decode(proof);
+	if (Object.hasOwn(report, 'cone_replay')) {
+		const replay = report.cone_replay;
+		check(
+			!gold &&
+				expected.tableHash &&
+				replay.table_sha256 === expected.tableHash &&
+				digest(replay.report_sha256) &&
+				Object.keys(replay).length === 2
+		);
+	}
 	const src = report.sources;
 	check(
 		report.public_delivery_allowed === false &&
@@ -408,7 +450,8 @@ export function frame(
 			}
 		});
 	});
-	for (const storm of run.storms)
+	for (const storm of run.storms) {
+		if (run.withTable && coneDecision()) features.push(...coneFeatures(storm.cone, hour));
 		for (const m of storm.members) {
 			const path = m.track.filter((p) => p.lead_hours <= hour).map((p) => [p.lon, p.lat]);
 			const properties = { color: palette[m.member] };
@@ -425,5 +468,6 @@ export function frame(
 					geometry: { type: 'Point', coordinates: path[path.length - 1] }
 				});
 		}
+	}
 	return { type: 'FeatureCollection', features };
 }

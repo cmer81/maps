@@ -1,7 +1,11 @@
+import { render } from 'svelte/server';
+
 import { createHash } from 'node:crypto';
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { stormIdentities } from '../../../vite.config';
+import StormConeLegend from '../components/weather-ai/storm-cone-legend.svelte';
+import * as cones from '../weather-ai/storm-cones';
 import {
 	type StormRun,
 	frame,
@@ -12,6 +16,7 @@ import {
 } from '../weather-ai/storms';
 
 afterEach(() => vi.unstubAllEnvs());
+afterEach(() => vi.restoreAllMocks());
 
 const init_time = '2026-11-12T00:00:00Z';
 const common = {
@@ -410,4 +415,246 @@ test('retire les deux couches dès le remplacement, sans rétablir une lecture a
 	selection.clear();
 	await late;
 	expect(current).toBeUndefined();
+});
+
+// Cas fictifs uniquement. Les centres et dispersions sont les sorties de
+// scripts.wn2.calibration.member_summary (pyproj WGS84) pour les positions ci-dessous.
+function coneCase() {
+	const s = system();
+	const flags = { '0.68': false, '0.9': true };
+	const table = {
+		schema: 'operational-cone-table/1',
+		kind: 'extratropical',
+		status: 'built_from_frozen_protocol_results',
+		public_delivery_allowed: false,
+		levels: [0.68, 0.9],
+		member_seeds: common.member_seeds,
+		step_hours: 6,
+		maximum_lead_hours: 72,
+		member_quorum: 2,
+		scale_floor_km: 50,
+		leads: [6, 18, 24].map((lead_hours) => ({
+			lead_hours,
+			factors: { '0.68': lead_hours === 18 ? 0 : 1, '0.9': 2 },
+			under_covered: flags
+		})),
+		not_qualified_leads: [12, 30, 36, 42, 48, 54, 60, 66, 72].map((lead_hours) => ({
+			lead_hours,
+			reasons: ['availability_below_0.5']
+		}))
+	};
+	const decision = {
+		decided_by: 'Pam',
+		decided_on: '2026-11-11',
+		decision: 'Décision fictive réservée au test unitaire.',
+		activated: true,
+		table_sha256: sha(JSON.stringify(table))
+	};
+	const times = (i: number) =>
+		new Date(Date.parse(init_time) + 21600000 * i).toISOString().replace('.000', '');
+	for (const [i, m] of s.members.entries()) {
+		const pos = { ...s.members[0].track[1], lat: i === 2 ? 49 : 48, lon: [-6, -2, -4][i] };
+		m.track = [
+			m.track[0],
+			...Array.from({ length: i === 2 ? 1 : 3 }, (_, k) => ({
+				...pos,
+				lead_hours: 6 * (k + 1),
+				valid_time: times(k + 1)
+			}))
+		];
+	}
+	s.presence = [3, 3, 2, 2].map((members, k) => ({ lead_hours: k * 6, members }));
+	const cone = {
+		available: true,
+		table: {
+			schema: table.schema,
+			kind: table.kind,
+			qualified: true,
+			enabled_by: 'Pam, 2026-11-11',
+			sha256: decision.table_sha256
+		},
+		entries: [
+			{
+				lead_hours: 6,
+				valid_time: times(1),
+				available_members: 3,
+				centre: { lat: 48.34496309448152, lon: -4 },
+				radius_km: { '0.68': 132.28773141001173, '0.90': 264.57546282002346 },
+				under_covered: { '0.68': false, '0.90': true }
+			},
+			{
+				lead_hours: 18,
+				valid_time: times(3),
+				available_members: 2,
+				centre: { lat: 48.017360653706554, lon: -4 },
+				radius_km: { '0.68': 0, '0.90': 298.4679304849258 },
+				under_covered: { '0.68': false, '0.90': true }
+			}
+		]
+	};
+	Object.assign(s, { cone });
+	const tableFile = () => new File([JSON.stringify(table)], 'extratropical-cones-v1.json');
+	const group = (gold = false) => [
+		...(gold ? files(products([s])).gold() : files(products([s])).cpu()),
+		tableFile()
+	];
+	const review = () => vi.spyOn(cones, 'reviewedDecision').mockReturnValue(decision);
+	return { s, cone, table, decision, group, review };
+}
+
+test('la recette refuse un cône auto-déclaré avec ou sans table tant que la décision manque', async () => {
+	const c = coneCase();
+	expect(cones.reviewedDecision()).toBeNull();
+	await expect(readStorms(c.group())).rejects.toThrow();
+	await expect(readStorms(c.group().slice(0, 3))).rejects.toThrow();
+	c.review();
+	vi.stubEnv('WAI_STORM_STAGING', 'true');
+	await expect(readStorms(c.group())).rejects.toThrow();
+});
+
+test('la recette fictive CPU et Gold ne relie pas les trous et signale les niveaux sous-couverts', async () => {
+	const c = coneCase();
+	c.review();
+	for (const group of [c.group(), c.group(true)]) {
+		const result = await readStorms(group);
+		const at = (hour: number) => frame(result, hour, 80).features.filter((f) => f.properties?.cone);
+		const legend = (hour: number) =>
+			render(StormConeLegend, { props: { cone: result.storms[0].cone, hour } }).body;
+		expect(at(6).map((f) => f.properties?.cone)).toEqual(['0.90', '0.68', 'centre']);
+		const ring = at(6)[1].geometry as GeoJSON.LineString;
+		expect(ring.coordinates[0]).toEqual(ring.coordinates.at(-1));
+		expect(ring.coordinates[0][1]).toBeCloseTo(49.534509343342286, 7);
+		expect(ring.coordinates[(ring.coordinates.length - 1) / 4][0]).toBeCloseTo(
+			-2.21570064431461,
+			7
+		);
+		expect(at(12)).toEqual([]);
+		expect(at(18).map((f) => f.properties?.cone)).toEqual(['0.90', 'centre']);
+		expect(at(24)).toEqual([]);
+		expect(legend(6)).toContain('2026-11-12 06:00 UTC');
+		expect(legend(6)).toContain('48,345');
+		expect(legend(6).match(/Sous-couverture/g)).toHaveLength(1);
+		expect(legend(12)).toContain('Aucun cône');
+		expect(legend(18)).toContain('0 km');
+		expect(legend(18)).toContain('2 membres sur 3');
+	}
+});
+
+test('décision, empreinte brute et paramètres du protocole restent indissociables', async () => {
+	type Case = ReturnType<typeof coneCase>;
+	for (const change of [
+		(c: Case) => (c.decision.activated = false),
+		(c: Case) => (c.decision.decided_by = 'Autre'),
+		(c: Case) => (c.decision.decided_on = '2026-02-30'),
+		(c: Case) => (c.decision.decision = ''),
+		(c: Case) => (c.table.kind = 'tropical'),
+		(c: Case) => (c.table.public_delivery_allowed = true),
+		(c: Case) => c.table.leads.reverse(),
+		(c: Case) => (c.table.leads[0].factors['0.9'] = -1),
+		(c: Case) => (c.table.member_quorum = 1),
+		(c: Case) => c.table.not_qualified_leads.pop(),
+		(c: Case) => (c.table.not_qualified_leads[0].lead_hours = 6)
+	]) {
+		const c = coneCase();
+		change(c);
+		c.cone.table.sha256 = c.decision.table_sha256 = sha(JSON.stringify(c.table));
+		c.review();
+		await expect(readStorms(c.group())).rejects.toThrow();
+	}
+	const c = coneCase();
+	c.review();
+	const group = c.group();
+	group[3] = new File([group[3], '\n'], group[3].name);
+	await expect(readStorms(group)).rejects.toThrow();
+});
+test('refuse les trous comblés et tout écart entre les trajectoires, la table et les entrées', async () => {
+	type Case = ReturnType<typeof coneCase>;
+	for (const change of [
+		(c: Case) => (c.cone.table.enabled_by = 'Pam, 2026-11-12'),
+		(c: Case) => (c.cone.table.sha256 = sha('autre')),
+		(c: Case) => (c.cone.table.kind = 'tropical'),
+		(c: Case) => (c.cone.table.qualified = false),
+		(c: Case) => c.cone.entries.pop(),
+		(c: Case) => c.cone.entries.reverse(),
+		(c: Case) =>
+			c.cone.entries.splice(1, 0, {
+				...c.cone.entries[1],
+				lead_hours: 12,
+				valid_time: '2026-11-12T12:00:00Z'
+			}),
+		(c: Case) => (c.cone.entries[1].available_members = 3),
+		(c: Case) => (c.cone.entries[0].centre.lat += 0.001),
+		(c: Case) => (c.cone.entries[0].valid_time = init_time),
+		(c: Case) => (c.cone.entries[0].under_covered['0.90'] = false),
+		(c: Case) => (c.cone.entries[0].radius_km['0.68'] += 0.001),
+		(c: Case) => (c.cone.entries[0].radius_km['0.68'] = -1),
+		(c: Case) => Object.assign(c.cone.entries[0], { category: 1 }),
+		(c: Case) => (c.s.members[1].track[1].lon += 1)
+	]) {
+		const c = coneCase();
+		change(c);
+		c.review();
+		await expect(readStorms(c.group())).rejects.toThrow();
+	}
+});
+test('une table active distingue une absence de quorum ou un centre hors domaine du verrou', async () => {
+	const c = coneCase();
+	c.review();
+	const s = system();
+	s.cone.reason = 'no_qualified_lead_with_quorum_and_centre_in_domain';
+	const load = () => readStorms([...files(products([s])).cpu(), c.group()[3]]);
+	await expect(load()).rejects.toThrow();
+	for (const [i, m] of s.members.slice(0, 2).entries())
+		Object.assign(m.track[1], { lat: 72, lon: i === 0 ? -8 : 10 });
+	await expect(load()).resolves.toBeTruthy();
+	s.members[1].track.pop();
+	s.presence[1].members = 1;
+	await expect(load()).resolves.toBeTruthy();
+	s.cone.reason = 'no_qualified_extratropical_table';
+	await expect(load()).rejects.toThrow();
+});
+
+test('un centre à la limite du domaine garde les rayons du plancher de 50 km', async () => {
+	const c = coneCase();
+	c.review();
+	for (const [lat, lon] of [
+		[25, 33],
+		[63, 40]
+	]) {
+		for (const m of c.s.members.slice(0, 2)) Object.assign(m.track[3], { lat, lon });
+		Object.assign(c.cone.entries[1], {
+			centre: { lat, lon },
+			radius_km: { '0.68': 0, '0.90': 100 }
+		});
+		await expect(readStorms(c.group())).resolves.toBeTruthy();
+	}
+});
+
+test('un reçu de rejeu doit citer la même table et une empreinte de rapport d’origine', async () => {
+	const c = coneCase();
+	c.review();
+	const d = files(products([c.s]));
+	const replay = { table_sha256: c.decision.table_sha256, report_sha256: sha('rapport fictif') };
+	Object.assign(d.report, { cone_replay: replay });
+	const open = () => readStorms([...d.cpu(), c.group()[3]]);
+	await expect(open()).resolves.toBeTruthy();
+	replay.table_sha256 = sha('autre table');
+	await expect(open()).rejects.toThrow();
+	replay.table_sha256 = c.decision.table_sha256;
+	replay.report_sha256 = '';
+	await expect(open()).rejects.toThrow();
+});
+
+test('à deux rayons nuls le centre reste visible sans ligne fictive', async () => {
+	const c = coneCase();
+	c.table.leads[1].factors['0.9'] = 0;
+	c.cone.entries[1].radius_km['0.90'] = 0;
+	c.cone.table.sha256 = c.decision.table_sha256 = sha(JSON.stringify(c.table));
+	c.review();
+	const run = await readStorms(c.group());
+	const features = frame(run, 18, 80).features.filter((f) => f.properties?.cone);
+	expect(features).toHaveLength(1);
+	expect(features[0].geometry).toEqual({ type: 'Point', coordinates: [-4, 48.017360653706554] });
+	c.cone.entries[1].radius_km['0.90'] = Number.MIN_VALUE;
+	await expect(readStorms(c.group())).rejects.toThrow();
 });
