@@ -1,13 +1,13 @@
 <script lang="ts">
 	import {
-		type StormCone,
+		type ConeSections,
 		coneAt,
 		levels,
 		lockedReason,
 		strokes
 	} from '$lib/weather-ai/storm-cones';
 
-	let { cone, hour }: { cone: StormCone; hour: number } = $props();
+	let { cone, hour, wind = true }: { cone: ConeSections; hour: number; wind?: boolean } = $props();
 	const entry = $derived(coneAt(cone, hour));
 	const coord = (x: number) => Math.abs(x).toFixed(3).replace('.', ',');
 	const km = (x: number) =>
@@ -34,8 +34,8 @@
 			</div>
 		{/each}
 		<small
-			>Les traits indiquent l’incertitude sur la position du centre. Le fond coloré représente le
-			vent à 10 m.</small
+			>Les traits indiquent l’incertitude sur la position du centre.{#if wind}
+				Le fond coloré représente le vent à 10 m.{/if}</small
 		>
 	</section>
 {:else if cone.available || cone.reason !== lockedReason}

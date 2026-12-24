@@ -205,12 +205,17 @@ export function checkCone(
 	check(!cone.available || cone.entries.length === index);
 }
 
-export function coneAt(cone: StormCone, hour: number) {
+// Seules les sections contrôlées sont utiles au dessin. Une annexe publique
+// ne contient ni la table privée ni l'identité de la personne qui l'a validée.
+export type ConeSections =
+	Extract<StormCone, { available: false }> | { available: true; entries: Entry[] };
+
+export function coneAt(cone: ConeSections, hour: number) {
 	return cone.available ? cone.entries.find((e) => e.lead_hours === hour) : undefined;
 }
 
 // Seulement la section de l'échéance choisie. Ni interpolation ni enveloppe entre deux dates.
-export function coneFeatures(cone: StormCone, hour: number) {
+export function coneFeatures(cone: ConeSections, hour: number) {
 	const features: GeoJSON.Feature[] = [];
 	const entry = coneAt(cone, hour);
 	if (!entry) return features;

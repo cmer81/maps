@@ -3,21 +3,16 @@ import {
 	type StormCone,
 	type VerifiedTable,
 	checkCone,
-	coneFeatures,
 	reviewedDecision,
 	verifiedTable
 } from './storm-cones';
+import { phases, stormFeatures } from './storm-render';
 import { syntheticProducts } from './storm-staging';
 
 export const mention =
 	'Produit expérimental. La vigilance météorologique de Météo-France est la seule référence officielle.';
-export const phases = {
-	extratropical: 'à cœur froid',
-	hybrid: 'hybride',
-	tropical: 'd’aspect tropical'
-};
-export const palette = ['#134c66', '#7e3686', '#963c24'];
-export const scale = ['transparent', '#91c9c4', '#38969f', '#254774'];
+export { palette, phases, scale, stormLabel } from './storm-render';
+
 type Point = {
 	lat: number;
 	lon: number;
@@ -45,11 +40,6 @@ type Lead = {
 	members_above: Record<number, number[]>;
 };
 export type StormRun = { storms: Storm[]; leads: Lead[]; init: string; withTable: boolean };
-export function stormLabel({ official_name, public_term }: Identity, index: number) {
-	if (!official_name) return 'Dépression ' + (index + 1);
-	return (public_term === 'tempête' ? 'Tempête ' : 'Dépression, ex-') + official_name.name;
-}
-
 // Le rattachement et le vocabulaire proviennent de Weather AI, jamais des fichiers sélectionnés.
 function checkIdentities(storms: Storm[], version: string) {
 	const annual = storms.some((s) => /^ecmwf-tf:[0-9]{4}:[0-9]{2}[A-Z]$/.test(s.storm_id));
@@ -425,49 +415,5 @@ export function frame(
 	hour: number,
 	threshold: number
 ): GeoJSON.FeatureCollection {
-	const features: GeoJSON.Feature[] = [];
-	const lead = run?.leads.find((l) => l.lead_hours === hour);
-	if (!run || !lead || ![60, 80, 100].includes(threshold))
-		return { type: 'FeatureCollection', features };
-	lead.members_above[threshold].forEach((count, i) => {
-		if (!count) return;
-		const x = (i % 86) - 45.5,
-			y = Math.floor(i / 86) + 24.5;
-		features.push({
-			type: 'Feature',
-			properties: { count },
-			geometry: {
-				type: 'Polygon',
-				coordinates: [
-					[
-						[x, y],
-						[x + 1, y],
-						[x + 1, y + 1],
-						[x, y + 1],
-						[x, y]
-					]
-				]
-			}
-		});
-	});
-	for (const storm of run.storms) {
-		if (run.withTable && coneDecision()) features.push(...coneFeatures(storm.cone, hour));
-		for (const m of storm.members) {
-			const path = m.track.filter((p) => p.lead_hours <= hour).map((p) => [p.lon, p.lat]);
-			const properties = { color: palette[m.member] };
-			if (path.length > 1)
-				features.push({
-					type: 'Feature',
-					properties,
-					geometry: { type: 'LineString', coordinates: path }
-				});
-			if (m.track[hour / 6])
-				features.push({
-					type: 'Feature',
-					properties,
-					geometry: { type: 'Point', coordinates: path[path.length - 1] }
-				});
-		}
-	}
-	return { type: 'FeatureCollection', features };
+	return stormFeatures(run, hour, threshold, true, true, !!run?.withTable && !!coneDecision());
 }

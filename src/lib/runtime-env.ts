@@ -126,5 +126,5 @@ export function getWeatherAiConesMode(): WeatherAiConesMode {
 export function getWeatherAiStormsEnabled(): boolean {
 	const configured =
 		typeof window !== 'undefined' ? window.__OM_CONFIG?.WEATHER_AI_STORMS : undefined;
-	return (configured ?? import.meta.env.VITE_WEATHER_AI_STORMS) === 'on';
+	return (configured || import.meta.env.VITE_WEATHER_AI_STORMS) === 'on';
 }

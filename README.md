@@ -171,3 +171,31 @@ Les icônes météo (`static/weather-symbols/`) proviennent de
 [nrkno/yr-weather-symbols](https://github.com/nrkno/yr-weather-symbols) (MIT).
 
 Pour les contributions liées au layer ou au protocole `om://` lui-même, ouvrir un ticket sur [open-meteo/weather-map-layer](https://github.com/open-meteo/weather-map-layer/issues) plutôt qu'ici.
+
+### Dépressions européennes
+
+Les couches restent désactivées. Leur diffusion exige à la fois une table
+extratropicale qualifiée et approuvée dans `reviewedPublicTable()`, le réglage
+`VITE_WEATHER_AI_STORMS=on` à la construction ou `WEATHER_AI_STORMS=on` au
+démarrage Docker et une entrée `storms` du catalogue courant. Une fois la
+fonction activée, l’onglet « Weather AI » regroupe deux sections distinctes.
+Les trajectoires et les vents doivent être cochés par le lecteur.
+
+Le dessin suit la frise, de +6 à +72 h par pas de 6 h. Les sections d’incertitude
+sont limitées aux échéances qualifiées avec au moins deux centres. Les carrés
+indiquent combien des trois membres atteignent le seuil de vent à 10 m, y
+compris quand le suivi n’a retenu aucune dépression. Un créneau écoulé reste
+identifié par son heure UTC. Aucun score n’est extrapolé.
+
+Pour le repli, retirer l’entrée du portail. Vérifier la disparition au
+prochain relevé du catalogue dans un onglet déjà ouvert et dans un onglet
+neuf. Passer aussi le réglage à `off` puis republier la configuration.
+Cette seconde mesure exige un rechargement de la page. Le lecteur retire la
+paire au changement de cycle, au retrait, en cas d’erreur de lecture ou
+d’empreinte et dès que le cycle atteint 72 h. Aucune reprise d’un ancien
+document européen. Les cyclones conservent leurs propres règles.
+
+Pour la recette croisée, fournir à Vitest le répertoire des deux projections
+synthétiques via `WAI_STORM_CONTRACT_DIR`. Le test compare les octets du
+producteur aux entrées servies par le portail. Les fichiers de recette et la
+décision fictive ne sont jamais intégrés à l’application.

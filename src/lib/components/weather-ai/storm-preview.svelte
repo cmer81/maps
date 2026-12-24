@@ -6,7 +6,7 @@
 	import 'maplibre-gl/dist/maplibre-gl.css';
 
 	import style from '$lib/basemap/minimal-light.json';
-	import { levels, strokes } from '$lib/weather-ai/storm-cones';
+	import { stormStyles } from '$lib/weather-ai/storm-render';
 	import {
 		type StormRun,
 		coneDecision,
@@ -46,84 +46,7 @@
 				type: 'geojson',
 				data: { type: 'FeatureCollection', features: [] }
 			});
-			map.addLayer({
-				id: 'model-wind',
-				type: 'fill',
-				source: 'storms',
-				filter: ['==', ['geometry-type'], 'Polygon'],
-				paint: {
-					'fill-color': [
-						'match',
-						['get', 'count'],
-						1,
-						scale[1],
-						2,
-						scale[2],
-						3,
-						scale[3],
-						'transparent'
-					],
-					'fill-opacity': 0.66
-				}
-			});
-			map.addLayer({
-				id: 'paths',
-				type: 'line',
-				source: 'storms',
-				filter: ['all', ['==', ['geometry-type'], 'LineString'], ['has', 'color']],
-				paint: { 'line-color': ['get', 'color'], 'line-width': 3, 'line-dasharray': [2, 1] }
-			});
-			if (approved) {
-				map.addLayer({
-					id: 'cone-halo',
-					type: 'line',
-					source: 'storms',
-					filter: ['all', ['==', ['geometry-type'], 'LineString'], ['has', 'cone']],
-					paint: {
-						'line-color': 'white',
-						'line-width': ['match', ['get', 'cone'], '0.90', 7, 4.5],
-						'line-opacity': 0.8
-					}
-				});
-				for (const level of levels) {
-					map.addLayer({
-						id: 'cone-' + level,
-						type: 'line',
-						source: 'storms',
-						filter: ['==', ['get', 'cone'], level],
-						paint: {
-							'line-color': strokes[level],
-							'line-width': level === '0.90' ? 5 : 2.5,
-							...(level === '0.90' ? { 'line-dasharray': [2, 1] } : {})
-						}
-					});
-				}
-			}
-			map.addLayer({
-				id: 'centres',
-				type: 'circle',
-				source: 'storms',
-				filter: ['all', ['==', ['geometry-type'], 'Point'], ['has', 'color']],
-				paint: {
-					'circle-color': ['get', 'color'],
-					'circle-radius': 6,
-					'circle-stroke-width': 2,
-					'circle-stroke-color': 'white'
-				}
-			});
-			if (approved)
-				map.addLayer({
-					id: 'cone-centre',
-					type: 'circle',
-					source: 'storms',
-					filter: ['==', ['get', 'cone'], 'centre'],
-					paint: {
-						'circle-color': 'white',
-						'circle-radius': 3,
-						'circle-stroke-width': 3,
-						'circle-stroke-color': '#20172d'
-					}
-				});
+			for (const layer of stormStyles('storms', !!approved)) map.addLayer(layer);
 			source = map.getSource<GeoJSONSource>('storms');
 		});
 		return () => {

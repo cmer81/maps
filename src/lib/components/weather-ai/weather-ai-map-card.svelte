@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
+
 	import InfoIcon from '@lucide/svelte/icons/info';
 
 	import { basemapTheme } from '$lib/stores/basemap-theme';
@@ -9,8 +11,12 @@
 		weatherAiDisplayed,
 		weatherAiFrame,
 		weatherAiLayers,
+		weatherAiLegend,
 		weatherAiRun,
 		weatherAiStatus,
+		weatherAiStormOptions,
+		weatherAiStormShown,
+		weatherAiStorms,
 		weatherAiTime
 	} from '$lib/stores/weather-ai';
 
@@ -18,14 +24,55 @@
 	import { useWeatherAi } from '$lib/weather-ai/controller';
 	import { cardSummary } from '$lib/weather-ai/displayed';
 	import { syncWeatherAiLayers } from '$lib/weather-ai/map-layers';
+	import { mountStorms, stormExpiry, stormView } from '$lib/weather-ai/storm-map';
 
+	import StormKey from './storm-key.svelte';
 	import WeatherAiMentions from './weather-ai-mentions.svelte';
 
 	// Légende flottante des superpositions Weather AI, visible dès qu'une est
 	// active (panneau replié compris) : mentions obligatoires, run Weather AI
 	// (distinct du run du modèle de fond) et échéance RÉELLEMENT affichée. Pas de
 	// curseur propre : l'échéance suit la frise principale.
-	const anyOn = $derived(Object.values($weatherAiLayers).some(Boolean));
+	const tropical = $derived(Object.values($weatherAiLayers).some(Boolean));
+	const europe = $derived($weatherAiStormOptions.tracks || $weatherAiStormOptions.wind);
+	const anyOn = $derived(tropical || europe);
+	const withdrawn = $derived(europe && !tropical && !$weatherAiStorms);
+
+	$effect(() => {
+		const pair = $weatherAiStorms;
+		if (!pair) return;
+		const expire = () => {
+			if (Date.now() >= stormExpiry(pair)) weatherAiStorms.set(null);
+		};
+		const timer = setTimeout(expire, Math.max(0, stormExpiry(pair) - Date.now()));
+		document.addEventListener('visibilitychange', expire);
+		return () => {
+			clearTimeout(timer);
+			document.removeEventListener('visibilitychange', expire);
+		};
+	});
+
+	const euView = $derived.by(() => {
+		const shown = $weatherAiDisplayed;
+		if (shown && (shown.runId !== $weatherAiRun?.runId || shown.validTime !== $weatherAiTime))
+			return;
+		return stormView($weatherAiStorms, $weatherAiRun, $weatherAiTime, $weatherAiStormOptions);
+	});
+	const euKey = $derived(
+		euView &&
+			[euView.pair.sha256, euView.hour, euView.wind, euView.tracks, euView.threshold].join('|')
+	);
+	$effect(() => {
+		const m = $map;
+		if (!m || !euKey) return;
+		const view = untrack(() => euView);
+		if (view)
+			return mountStorms(m, view, weatherAiStormShown.set, () => {
+				weatherAiStorms.update((current) =>
+					current?.sha256 === view.pair.sha256 ? null : current
+				);
+			});
+	});
 
 	// Une couche active (persistée) suffit à charger le run, onglet fermé ou non.
 	$effect(() => {
@@ -48,7 +95,7 @@
 	let infoOpen = $state(false);
 	const summary = $derived(
 		cardSummary(
-			$weatherAiDisplayed,
+			$weatherAiLegend,
 			{ runId: $weatherAiRun?.runId, validTime: $weatherAiTime },
 			$weatherAiStatus,
 			Date.now(),
@@ -76,10 +123,16 @@
 				class="rounded bg-amber-300 px-1.5 py-px text-[10px] font-bold tracking-wide text-slate-950 uppercase"
 				>Expérimental</span
 			>
-			<span class="text-xs font-semibold">Cyclones IA · Weather AI</span>
+			<span class="text-xs font-semibold"
+				>{europe
+					? tropical
+						? 'Cyclones et dépressions'
+						: 'Dépressions européennes'
+					: 'Cyclones IA · Weather AI'}</span
+			>
 			<button
 				type="button"
-				class="ml-auto inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white"
+				class="-my-2 -mr-2 ml-auto inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white"
 				aria-label="Sources, attribution et licence"
 				aria-expanded={infoOpen}
 				onclick={() => (infoOpen = !infoOpen)}><InfoIcon class="size-4" /></button
@@ -88,6 +141,20 @@
 		<p class="mt-1 text-[11px] leading-snug font-medium text-amber-100">
 			Prévision expérimentale — ne remplace aucune alerte, vigilance ou bulletin officiel.
 		</p>
+
+		{#if $weatherAiStormShown}
+			<StormKey view={$weatherAiStormShown} />
+		{:else if europe && !$weatherAiStorms}
+			<p class="text-xs text-amber-100" role="status">
+				Couches européennes indisponibles pour ce cycle.
+			</p>
+			<button
+				class="min-h-11 text-xs underline"
+				type="button"
+				onclick={() => weatherAiStormOptions.update((v) => ({ ...v, tracks: false, wind: false }))}
+				>Désactiver les deux couches</button
+			>
+		{/if}
 
 		{#if summary.shown?.demo}
 			<p
@@ -106,19 +173,19 @@
 				<span class="text-white/70">· {summary.shown.utc}</span>
 				{#if summary.shown.elapsed}<span class="text-amber-200/80"> · écoulée</span>{/if}
 			</p>
-			<p class="truncate font-mono text-[10px] text-white/45" title={summary.shown.runId}>
-				run Weather AI {summary.shown.runId}
+			<p class="break-all font-mono text-[10px] text-white/70" title={summary.shown.runId}>
+				{summary.shown.runId}
 			</p>
-		{:else if !summary.error && !outOfHorizon}
+		{:else if !withdrawn && !summary.error && !outOfHorizon}
 			<p class="mt-1 text-[11px] text-white/55">Chargement du run Weather AI…</p>
 		{/if}
 
-		{#if summary.betweenShown}
+		{#if !withdrawn && summary.betweenShown}
 			<p class="mt-1 text-[11px] leading-snug text-sky-200/90">
 				L'heure de la frise tombe entre deux échéances Weather AI (pas de 6 h) : l'échéance
 				précédente est affichée.
 			</p>
-		{:else if outOfHorizon}
+		{:else if !withdrawn && outOfHorizon}
 			<p class="mt-1 text-[11px] leading-snug text-sky-200/90">
 				Heure de la frise hors de l'horizon Weather AI{summary.horizon
 					? ` (${summary.horizon})`
@@ -126,7 +193,7 @@
 			</p>
 		{/if}
 
-		{#if summary.requested && !summary.error}
+		{#if !withdrawn && summary.requested && !summary.error}
 			<p class="text-[11px] text-white/55 tabular-nums">
 				Chargement de l'échéance demandée {summary.requested.lead} · {summary.requested.utc}{summary
 					.requested.sameRun
@@ -173,7 +240,7 @@
 		{/if}
 
 		{#if infoOpen}
-			<div class="mt-2 border-t border-white/10 pt-2">
+			<div class="mt-2 max-h-[34dvh] overflow-y-auto border-t border-white/10 pt-2">
 				{#if summary.shown}
 					<!-- Initialisation du run AFFICHÉ, pas du run en préparation. -->
 					<p class="mb-1.5 text-[11px] text-white/60 tabular-nums">

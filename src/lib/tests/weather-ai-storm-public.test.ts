@@ -16,6 +16,7 @@ import { type Catalog, dataUrl } from '$lib/weather-ai/api';
 import { CATALOG_POLL_MS, refresh, useWeatherAi } from '$lib/weather-ai/controller';
 import { loadPublicStorms, prepareRun } from '$lib/weather-ai/loader';
 import { verifiedTable } from '$lib/weather-ai/storm-cones';
+import { mountStorms, stormGeometry, stormView } from '$lib/weather-ai/storm-map';
 import * as european from '$lib/weather-ai/storm-public';
 
 import { INIT_TIME, MSLP_ID, RUN_ID, SNAPSHOT_ID, catalog, runs } from './weather-ai-fixtures';
@@ -653,3 +654,118 @@ it.runIf(contract)(
 		}
 	}
 );
+
+describe('Superpositions européennes', () => {
+	const options = { tracks: true, wind: true, threshold: 80 };
+	const now = Date.parse(INIT_TIME) + 3600000;
+	const normal = () => {
+		const { entry } = fixture();
+		const pair = european.validatePublicStorms(document(), entry, table);
+		return { pair, run: { runId: RUN_ID, snapshotId: snapshot, initTime: INIT_TIME } };
+	};
+	it('refuse la démo, les changements de cycle et de table, les dates hors champ et les données expirées', () => {
+		const { pair, run } = normal();
+		const draw = () => stormView(pair, run, valid(6), options, now);
+		expect(draw()).toBeUndefined();
+		enable();
+		expect(draw()?.hour).toBe(6);
+		for (const invalid of [
+			{ demo: true as const },
+			{ runId: 'other' },
+			{ snapshotId: 'other' },
+			{ initTime: valid(6) }
+		])
+			expect(stormView(pair, { ...run, ...invalid }, valid(6), options, now)).toBeUndefined();
+		for (const v of [undefined, valid(0), valid(7), valid(78)])
+			expect(stormView(pair, run, v, options, now)).toBeUndefined();
+		for (const config of [
+			{ ...options, threshold: 0 },
+			{ ...options, tracks: false, wind: false }
+		])
+			expect(stormView(pair, run, valid(6), config, now)).toBeUndefined();
+		expect(
+			stormView({ ...pair, tableSha256: 'c'.repeat(64) }, run, valid(6), options, now)
+		).toBeUndefined();
+		expect(stormView(pair, run, valid(72), options, Date.parse(valid(72)) - 1)?.hour).toBe(72);
+		expect(stormView(pair, run, valid(6), options, Date.parse(valid(72)))).toBeUndefined();
+		vi.stubEnv('VITE_WEATHER_AI_STORMS', 'off');
+		expect(draw()).toBeUndefined();
+	});
+	it('sépare le décompte du vent, les trois pistes et les seules sections qualifiées', () => {
+		enable();
+		const { pair, run } = normal();
+		function draw(hour: number, change: Partial<typeof options> = {}) {
+			const view = stormView(pair, run, valid(hour), { ...options, ...change }, now)!;
+			return stormGeometry(view).features;
+		}
+		expect(draw(6, { tracks: false }).every((f) => f.properties?.count === 1)).toBe(true);
+		expect(draw(6, { tracks: false, threshold: 60 })[0].properties).toEqual({ count: 2 });
+		expect(draw(6, { tracks: false, threshold: 100 })).toEqual([]);
+		const lines = draw(6, { wind: false });
+		expect(lines.filter((f) => f.properties?.color)).toHaveLength(6);
+		expect(lines.filter((f) => f.properties?.cone)).toHaveLength(3);
+		expect(draw(12, { wind: false })).toHaveLength(6);
+		expect(draw(18, { wind: false }).filter((f) => f.geometry.type === 'Point')).toHaveLength(0);
+		pair.storms = [];
+		expect(draw(24)).toHaveLength(48 * 86);
+	});
+	it('retire les couches et les écouteurs même pendant le chargement, sans effacer les cyclones', () => {
+		enable();
+		const { pair, run } = normal();
+		const view = stormView(pair, run, valid(6), options, now)!;
+		const layers = new Set(['tropical']);
+		const events = new Map<string, (event?: { sourceId: string }) => void>();
+		let ready = false,
+			source = false;
+		const m = {
+			on: (k: string, fn: () => void) => events.set(k, fn),
+			off: (k: string) => events.delete(k),
+			isStyleLoaded: () => true,
+			isSourceLoaded: () => ready,
+			getSource: () => source,
+			getLayer: (k: string) => layers.has(k),
+			addSource: () => {
+				source = true;
+			},
+			addLayer: (l: { id: string }) => layers.add(l.id),
+			removeLayer: (k: string) => layers.delete(k),
+			removeSource: () => {
+				source = false;
+			}
+		};
+		const update = vi.fn();
+		const reject = vi.fn();
+		const map = m as unknown as import('maplibre-gl').Map;
+		const remove = mountStorms(map, view, update, reject);
+		expect(source).toBe(true);
+		expect(layers.size).toBe(1);
+		const late = events.get('idle')!;
+		ready = true;
+		late();
+		expect(update).toHaveBeenLastCalledWith(view);
+		expect(layers.size).toBeGreaterThan(5);
+		source = false;
+		layers.clear();
+		layers.add('tropical');
+		ready = false;
+		late();
+		expect(update).toHaveBeenLastCalledWith(null);
+		remove();
+		ready = true;
+		late();
+		expect(source).toBe(false);
+		expect([...layers]).toEqual(['tropical']);
+		expect(events.size).toBe(0);
+		expect(reject).not.toHaveBeenCalled();
+		mountStorms(map, view, update, reject);
+		const fail = events.get('error')!;
+		fail({ sourceId: 'tropical' });
+		expect(reject).not.toHaveBeenCalled();
+		fail({ sourceId: 'weatherAiEuropeanStorms' });
+		expect(reject).toHaveBeenCalledTimes(1);
+		expect([...layers]).toEqual(['tropical']);
+		expect(source).toBe(false);
+		expect(events.size).toBe(0);
+		expect(update).toHaveBeenLastCalledWith(null);
+	});
+});
