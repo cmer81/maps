@@ -18,6 +18,7 @@ declare global {
 			FORECAST_API_URL?: string;
 			WEATHER_AI_API_URL?: string;
 			WEATHER_AI_CONES?: string;
+			WEATHER_AI_STORMS?: string;
 		};
 	}
 }
@@ -119,4 +120,11 @@ export function getWeatherAiConesMode(): WeatherAiConesMode {
 		if (fromUrl === 'fixture') return 'fixture';
 	}
 	return raw === 'fixture' ? 'fixture' : 'on';
+}
+
+/** Le portail et l’URL ne peuvent pas activer les tempêtes. Il faut aussi une table revue. */
+export function getWeatherAiStormsEnabled(): boolean {
+	const configured =
+		typeof window !== 'undefined' ? window.__OM_CONFIG?.WEATHER_AI_STORMS : undefined;
+	return (configured ?? import.meta.env.VITE_WEATHER_AI_STORMS) === 'on';
 }

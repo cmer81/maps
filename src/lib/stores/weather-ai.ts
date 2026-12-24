@@ -15,6 +15,7 @@ import { time } from './time';
 
 import type { ConesProduct, PreviousCones } from '$lib/weather-ai/cones';
 import type { DisplayedState } from '$lib/weather-ai/displayed';
+import type { PublicStormRun } from '$lib/weather-ai/storm-public';
 
 /** Superpositions proposées (les clés `mslp`/`existence` d'anciennes versions sont ignorées). */
 export type WeatherAiOverlay = 'tracks' | 'cones';
@@ -47,6 +48,9 @@ export const weatherAiLayers = persisted<WeatherAiLayers>(
 
 /** Run affiché. Remplacé d'un bloc (bascule atomique), jamais complété avec un autre run. */
 export const weatherAiRun = writable<LoadedRun | undefined>(undefined);
+
+/** Trajectoires et vents du cycle servi. Retrait atomique, sans mémoire du précédent. */
+export const weatherAiStorms = writable<PublicStormRun | null>(null);
 
 /**
  * Échéance Weather AI correspondant à l'heure de la frise principale : la plus

@@ -4,6 +4,8 @@
 // nouveau n'est pas entièrement chargé et validé ; on ne complète jamais un run
 // avec une frame d'un autre ; une erreur réseau ou de validation garde l'ancien
 // run. Les données d'un run sont immuables : cache `<run_id>:<product_id>:<valid_time>`.
+import { getWeatherAiStormsEnabled } from '$lib/runtime-env';
+
 import {
 	type Catalog,
 	type DataResponse,
@@ -18,6 +20,12 @@ import {
 import { type PreviousConesEntry, previousConesEntry, samePreviousEntry } from './cones';
 import { type GridProduct, type NormalizedGrid, mapValues, normalizeGrid } from './grid';
 import { type DiscoveredProduct, type ProductKind, discoverProducts } from './products';
+import {
+	type PublicStormRun,
+	checkStormEntry,
+	reviewedPublicTable,
+	validatePublicStorms
+} from './storm-public';
 
 import type { TracksProduct } from './tracks';
 
@@ -324,11 +332,83 @@ export function withCatalogCones(run: LoadedRun, catalog: Catalog): LoadedRun {
 	return { ...run, available: next ? [...others, next] : others, conesAwaited, conesPrevious };
 }
 
+// Un retrait doit être visible à la prochaine relève même si la réponse
+// précédente du catalogue est encore fraîche dans le cache du navigateur.
+const freshCatalog: FetchJson = (url, signal) =>
+	getJson(url, signal, (input, init) => fetch(input, { ...init, cache: 'no-store' }));
+
 export const fetchCatalog = (
 	base: string,
 	signal?: AbortSignal,
-	fetchJson: FetchJson = defaultFetchJson
+	fetchJson: FetchJson = getWeatherAiStormsEnabled() ? freshCatalog : defaultFetchJson
 ) => fetchJson<Catalog>(catalogUrl(base), signal);
+
+// Bornes du producteur, contrôlées sur le corps décompressé, même sans Content-Length.
+async function stormBytes(response: Response, signal: AbortSignal) {
+	if (
+		response.status !== 200 ||
+		response.redirected ||
+		response.headers.has('content-range') ||
+		!response.body
+	)
+		throw new Error('Document de tempêtes indisponible');
+	const bytes = new Uint8Array(1 << 20);
+	let length = 0;
+	const reader = response.body.getReader();
+	try {
+		while (true) {
+			signal.throwIfAborted();
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (value.length > bytes.length - length)
+				throw new Error('Document de tempêtes trop volumineux');
+			bytes.set(value, length);
+			length += value.length;
+		}
+	} finally {
+		await reader.cancel().catch(() => {});
+	}
+	if (length < 262145) throw new Error('Document de tempêtes incomplet');
+	return bytes.subarray(0, length);
+}
+
+/** Lecture indépendante, sans cache des grilles ni récupération d’un cycle antérieur. */
+export async function loadPublicStorms(
+	base: string,
+	run: LoadedRun,
+	catalog: Catalog,
+	signal: AbortSignal
+): Promise<PublicStormRun | null> {
+	const entry = catalog.storms;
+	if (!getWeatherAiStormsEnabled() || run.demo || !entry) return null;
+	const table = reviewedPublicTable();
+	if (!table) return null;
+	const current = catalogIdentity(catalog);
+	checkStormEntry(entry, table);
+	if (
+		current.runId !== run.runId ||
+		current.snapshotId !== run.snapshotId ||
+		entry.run_id !== run.runId ||
+		entry.snapshot_id !== run.snapshotId ||
+		entry.valid_time !== run.initTime ||
+		catalog.run_date !== entry.valid_time.slice(0, 10)
+	)
+		throw new RunChangedError('tempêtes européennes');
+	signal.throwIfAborted();
+	const response = await fetch(dataUrl(base, entry.product_id, entry.valid_time), {
+		signal,
+		cache: 'no-store',
+		credentials: 'omit',
+		redirect: 'error'
+	});
+	const bytes = await stormBytes(response, signal);
+	const digest = await crypto.subtle.digest('SHA-256', bytes);
+	signal.throwIfAborted();
+	const hash = Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, '0')).join('');
+	if (hash !== entry.sha256) throw new Error('Empreinte de tempêtes incohérente');
+	const doc: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+	return validatePublicStorms(doc, entry, table);
+}
 
 /** Échéances proposées par le curseur : union triée des échéances des produits chargés. */
 export function runValidTimes(run: LoadedRun): string[] {

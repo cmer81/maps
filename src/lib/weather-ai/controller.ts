@@ -10,10 +10,15 @@ import {
 	weatherAiCones,
 	weatherAiLayers,
 	weatherAiRun,
-	weatherAiStatus
+	weatherAiStatus,
+	weatherAiStorms
 } from '$lib/stores/weather-ai';
 
-import { getWeatherAiApiUrl, getWeatherAiConesMode } from '$lib/runtime-env';
+import {
+	getWeatherAiApiUrl,
+	getWeatherAiConesMode,
+	getWeatherAiStormsEnabled
+} from '$lib/runtime-env';
 
 import {
 	CONES_PRODUCT_ID,
@@ -31,11 +36,13 @@ import {
 	RunChangedError,
 	extendRun,
 	fetchCatalog,
+	loadPublicStorms,
 	prepareRun,
 	pruneCache,
 	withCatalogCones
 } from './loader';
 
+import type { Catalog } from './api';
 import type { ProductKind } from './products';
 
 export const CATALOG_POLL_MS = 5 * 60 * 1000;
@@ -50,6 +57,7 @@ const enabledKinds = (): ProductKind[] =>
 let refreshCtl: AbortController | undefined;
 let extendCtl: AbortController | undefined;
 let conesCtl: AbortController | undefined;
+let stormsCtl: AbortController | undefined;
 let pollTimer: ReturnType<typeof setInterval> | undefined;
 let users = 0;
 /**
@@ -79,12 +87,48 @@ function commitRun(run: LoadedRun) {
 	pruneCache([run.runId]);
 }
 
+function clearPublicStorms() {
+	stormsCtl?.abort();
+	stormsCtl = undefined;
+	weatherAiStorms.set(null);
+}
+
+// Une seule requête pour les deux couches, hors de la bascule des produits principaux.
+async function syncPublicStorms(base: string, run: LoadedRun, catalog: Catalog) {
+	if (!catalog.storms || !getWeatherAiStormsEnabled()) return clearPublicStorms();
+	// Sans changement de document, conserver la paire pendant sa relecture
+	// pour éviter de faire disparaître les deux couches à chaque relève.
+	if (get(weatherAiStorms)?.sha256 !== catalog.storms.sha256) weatherAiStorms.set(null);
+	const ctl = new AbortController();
+	stormsCtl = ctl;
+	try {
+		const pair = await loadPublicStorms(base, run, catalog, ctl.signal);
+		if (stormsCtl !== ctl || ctl.signal.aborted) return;
+		const active = get(weatherAiRun);
+		if (
+			pair &&
+			getWeatherAiStormsEnabled() &&
+			active?.runId === pair.runId &&
+			active.snapshotId === pair.snapshotId &&
+			active.initTime === pair.init
+		)
+			weatherAiStorms.set(pair);
+		else weatherAiStorms.set(null);
+	} catch {
+		// Ni détails du document ni message d’erreur dans le statut des autres couches.
+		if (stormsCtl === ctl) weatherAiStorms.set(null);
+	} finally {
+		if (stormsCtl === ctl) stormsCtl = undefined;
+	}
+}
+
 /**
  * Relit le catalogue ; si le run actif a changé, prépare le nouveau hors écran
  * et ne bascule qu'une fois tout chargé et validé. Toute erreur garde le run
  * affiché.
  */
 export async function refresh(retry = 0): Promise<void> {
+	if (refreshCtl || stormsCtl || !getWeatherAiStormsEnabled()) clearPublicStorms();
 	refreshCtl?.abort();
 	const ctl = new AbortController();
 	refreshCtl = ctl;
@@ -93,6 +137,7 @@ export async function refresh(retry = 0): Promise<void> {
 	weatherAiStatus.set({ state: 'loading' });
 	try {
 		if (getWeatherAiConesMode() === 'fixture') {
+			clearPublicStorms();
 			// Démonstration : run de référence bundlé, aucune requête à l'API.
 			if (!active?.demo) commitRun(await loadDemoRun(ctl.signal));
 			weatherAiStatus.set({ state: 'ready' });
@@ -101,9 +146,11 @@ export async function refresh(retry = 0): Promise<void> {
 			return;
 		}
 		const catalog = await fetchCatalog(base, ctl.signal);
+		if (ctl.signal.aborted) return;
 		if (active && catalog.run_id === active.runId) {
-			// Même run : seuls les cônes peuvent avoir changé (apparus en fin de cycle).
+			// Les deux annexes peuvent apparaître, changer ou être retirées à run constant.
 			const next = withCatalogCones(active, catalog);
+			void syncPublicStorms(base, next, catalog);
 			if (next !== active) {
 				weatherAiRun.set(next);
 				const entry = next.available.find((p) => p.productId === CONES_PRODUCT_ID);
@@ -130,15 +177,18 @@ export async function refresh(retry = 0): Promise<void> {
 			await ensureEnabledLoaded();
 			return;
 		}
+		clearPublicStorms();
 		const run = await prepareRun(base, catalog, enabledKinds(), ctl.signal);
 		if (ctl.signal.aborted) return;
 		commitRun(run);
+		void syncPublicStorms(base, run, catalog);
 		weatherAiStatus.set({ state: 'ready' });
 		// Réconciliation : une couche activée pendant la préparation (ignorée alors
 		// par ensureEnabledLoaded) est chargée maintenant, pour ce même run.
 		refreshCtl = undefined;
 		await ensureEnabledLoaded();
 	} catch (err) {
+		if (refreshCtl === ctl) clearPublicStorms();
 		if (isAbort(err)) return;
 		if (err instanceof RunChangedError && retry === 0 && refreshCtl === ctl) {
 			// Le catalogue a basculé pendant la séquence : on recommence une fois.
@@ -349,5 +399,6 @@ export function useWeatherAi(): () => void {
 		refreshCtl?.abort();
 		extendCtl?.abort();
 		conesCtl?.abort();
+		clearPublicStorms();
 	};
 }
