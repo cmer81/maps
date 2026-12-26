@@ -57,6 +57,49 @@ npm run dev
 
 L'app tourne par défaut sur `http://localhost:5173`.
 
+### Rejouer un cycle privé de dépressions européennes
+
+Avec `npm run dev`, ouvrir `/?storm-preview` en local. Réunir les trois fichiers d’une même recette Weather AI dans un dossier privé hors du site et les sélectionner ensemble.
+
+- Pour `scripts.storms.private_cycle`, choisir `storms.json`, `wind.json` et `report.json`.
+- Pour `scripts.storms.private_gold`, choisir `storms.json`, le `part-0.json` du produit `europe-strong-wind-members` et le reçu final `<run_id>.private.json`.
+
+Le lecteur compare les deux SHA-256 aux preuves locales. Utiliser des copies de confiance, car les reçus ne sont pas signés. Les URI du catalogue privé ne sont jamais ouvertes. La carte montre les douze échéances de +6 à +72 h du cycle choisi, y compris pour un rejeu historique. Les fichiers ne définissent aucune durée de validité pour un affichage en direct.
+
+Les flèches et le curseur déplacent les deux couches de six heures. Pour chaque dépression, le tableau compte les membres situant encore le centre. La colonne sélectionnée correspond à l’heure UTC affichée. « Dernier centre » ramène la carte à la dernière position du membre choisi. Un suivi limité à l’analyse ne crée aucune position à +6 h. La proximité de la limite du domaine ne prouve pas une sortie. En dessous de deux membres, aucun cône n’est possible.
+
+Le tableau du vent compte les mailles de 1° où 0, 1, 2 ou 3 membres atteignent le seuil choisi, indépendamment des fins de suivi. Les grilles ne permettent pas d’identifier les membres concernés dans une maille.
+
+Une nouvelle sélection, une erreur ou le bouton « Retirer les deux couches » efface ensemble les trajectoires et le vent. Le lecteur est absent du build public.
+
+Le rattachement des noms reste vide (Weather AI `a5bd2b1`, ADR 0005). En développement, seuls les noms, services, références et identifiants de la table relue peuvent être affichés. La version 1.2.0 exige au moins un identifiant annuel `ecmwf-tf:AAAA:NNX`. Tous les autres cycles restent en 1.1.0.
+
+Lors d’une révision de la table, produire la projection en mémoire dans le dépôt Weather AI relu, avec son environnement Python. Vérifier son SHA-256 et faire relire la modification de l’empreinte dans `vite.config.ts` avant de lancer `npm run dev` dans le dépôt des cartes depuis le même terminal. Ne pas enregistrer de copie dans le site.
+
+```bash
+WAI_STORM_IDENTITIES=$(python - <<'PY'
+import json
+from scripts.storms import official_names, storm_product
+rows = {k: {**v, "public_term": storm_product.public_term(v["official_name"])}
+        for k, v in official_names.load().items()}
+print(json.dumps(rows, sort_keys=True, ensure_ascii=False, separators=(",", ":")))
+PY
+) && export WAI_STORM_IDENTITIES
+printf '%s' "$WAI_STORM_IDENTITIES" | shasum -a 256
+```
+
+Sur l’URL de version [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/) de la branche `feat/europe-storm-preview`, ouvrir `/?storm-preview`. Cet aperçu de recette accepte uniquement les deux empreintes du jeu fictif de `tests/test_storms_private_cycle.py::test_replay` de Weather AI, avec le reçu correspondant. Aucun fichier météo n’est intégré au site. Ne sélectionner aucune donnée réelle. Vérifier les trois seuils, l’échéance suivante, le refus d’un fichier altéré et le retrait des deux couches. Sans le paramètre de recette, la carte habituelle reste affichée.
+
+#### Cônes de position en recette locale
+
+Le verrou est fermé. Seuls les trois fichiers habituels et le motif `no_qualified_extratropical_table` sont recevables. Aucun fichier sélectionné ne peut activer les cônes. La recette Workers conserve ses deux empreintes et le build public exclut le lecteur.
+
+Après qualification de la table extratropicale et décision de Pam, exécuter `from scripts.storms import cone_table; cone_table.active()` dans le Python du dépôt Weather AI relu. Ce contrôle rejoue les preuves et vérifie le SHA-256 de la table contre la dernière décision. Si ce contrôle réussit, faire relire la reprise exacte de `cone_table.activation()` dans `reviewedDecision()` de `src/lib/weather-ai/storm-cones.ts`. À toute révocation ou divergence, remettre cette fonction à `null`, arrêter le serveur local et fermer les pages ouvertes.
+
+Une fois la décision intégrée, joindre en local le fichier original `extratropical-cones-v1.json` aux trois fichiers du cycle avec cônes. Les anciennes recettes sans cône restent lisibles à trois fichiers. Pour chaque échéance qualifiée, le lecteur vérifie les membres, le centre, les rayons WGS84 et les deux drapeaux de sous-couverture. Le trait plein marque le niveau nominal 0,68 et les tirets le niveau 0,90. Un rayon nul correspond au centre seul. Les échéances sans entrée restent vides. Le bouton de retrait efface aussi ces contours.
+
+Pour vérifier ces cas sans lever le verrou, lancer `npm test -- run src/lib/tests/weather-ai-storms.test.ts src/lib/tests/weather-ai-storm-staging.test.ts`. La décision fictive reste confinée aux tests.
+
 ### Activer les cumuls (worker local)
 
 Les variables `*_sum_Nh` ne s'affichent dans le sélecteur que si le worker est joignable. Démarrer le worker dans un terminal séparé :
@@ -132,3 +175,31 @@ Les icônes météo (`static/weather-symbols/`) proviennent de
 [nrkno/yr-weather-symbols](https://github.com/nrkno/yr-weather-symbols) (MIT).
 
 Pour les contributions liées au layer ou au protocole `om://` lui-même, ouvrir un ticket sur [open-meteo/weather-map-layer](https://github.com/open-meteo/weather-map-layer/issues) plutôt qu'ici.
+
+### Dépressions européennes
+
+Les couches restent désactivées. Leur diffusion exige à la fois une table
+extratropicale qualifiée et approuvée dans `reviewedPublicTable()`, le réglage
+`VITE_WEATHER_AI_STORMS=on` à la construction ou `WEATHER_AI_STORMS=on` au
+démarrage Docker et une entrée `storms` du catalogue courant. Une fois la
+fonction activée, l’onglet « Weather AI » regroupe deux sections distinctes.
+Les trajectoires et les vents doivent être cochés par le lecteur.
+
+Le dessin suit la frise, de +6 à +72 h par pas de 6 h. Les sections d’incertitude
+sont limitées aux échéances qualifiées avec au moins deux centres. Les carrés
+indiquent combien des trois membres atteignent le seuil de vent à 10 m, y
+compris quand le suivi n’a retenu aucune dépression. Un créneau écoulé reste
+identifié par son heure UTC. Aucun score n’est extrapolé.
+
+Pour le repli, retirer l’entrée du portail. Vérifier la disparition au
+prochain relevé du catalogue dans un onglet déjà ouvert et dans un onglet
+neuf. Passer aussi le réglage à `off` puis republier la configuration.
+Cette seconde mesure exige un rechargement de la page. Le lecteur retire la
+paire au changement de cycle, au retrait, en cas d’erreur de lecture ou
+d’empreinte et dès que le cycle atteint 72 h. Aucune reprise d’un ancien
+document européen. Les cyclones conservent leurs propres règles.
+
+Pour la recette croisée, fournir à Vitest le répertoire des deux projections
+synthétiques via `WAI_STORM_CONTRACT_DIR`. Le test compare les octets du
+producteur aux entrées servies par le portail. Les fichiers de recette et la
+décision fictive ne sont jamais intégrés à l’application.

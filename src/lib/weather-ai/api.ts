@@ -41,6 +41,12 @@ export interface ConesPreviousCatalogEntry extends ConesCatalogEntry {
 	init_time: string;
 }
 
+/** Une seule paire publique du cycle courant. Aucun repli intercycles. */
+export interface StormsCatalogEntry extends CatalogEntry {
+	table_sha256: string;
+	mention: string;
+}
+
 export interface Catalog {
 	run_id: string;
 	run_date: string;
@@ -48,6 +54,7 @@ export interface Catalog {
 	experimental: boolean;
 	produits: CatalogEntry[];
 	cones?: ConesCatalogEntry | null;
+	storms?: StormsCatalogEntry | null;
 	/** Additif et optionnel : absent ou `null` sur un portail qui ne le sert pas. */
 	cones_previous?: ConesPreviousCatalogEntry | null;
 }
