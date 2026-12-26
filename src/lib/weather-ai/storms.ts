@@ -94,6 +94,16 @@ export function coneDecision() {
 	return import.meta.env.DEV && !import.meta.env.WAI_STORM_STAGING ? reviewedDecision() : null;
 }
 
+export function localDepositName() {
+	if (
+		import.meta.env.DEV &&
+		!import.meta.env.WAI_STORM_STAGING &&
+		['http:', 'https:'].includes(globalThis.location?.protocol) &&
+		['localhost', '127.0.0.1', '[::1]'].includes(globalThis.location?.hostname)
+	)
+		return 'storm-gold-check.json';
+}
+
 // Les URI Gold sont des identifiants à comparer. Elles ne sont jamais ouvertes.
 export async function readStorms(files: readonly File[]): Promise<StormRun> {
 	const decision = coneDecision();
@@ -260,19 +270,78 @@ export async function readStorms(files: readonly File[]): Promise<StormRun> {
 		}
 		checkCone(storm.cone, storm.members, table);
 	}
-	const proof = required(files, gold ? t.run_id + '.private.json' : 'report.json', 500000);
-	checkReceipt(await proof.arrayBuffer(), gold, t, {
-		prefix,
-		windUri,
-		tracksHash,
-		windHash,
-		tableHash: table?.ref.sha256
-	});
+	const name = import.meta.env.DEV && localDepositName();
+	if (name && files.some((f) => f.name === name)) {
+		check(gold && files.length === 3);
+		const proof = required(files, name, 32 << 10);
+		checkDeposit(await proof.arrayBuffer(), t.init_time, storms.length, tracksHash, windHash);
+	} else {
+		const proof = required(files, gold ? t.run_id + '.private.json' : 'report.json', 500000);
+		checkReceipt(await proof.arrayBuffer(), gold, t, {
+			prefix,
+			windUri,
+			tracksHash,
+			windHash,
+			tableHash: table?.ref.sha256
+		});
+	}
 	return { storms, leads, init: t.init_time, withTable: !!table };
 }
 
 function digest(value: unknown) {
 	return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+}
+
+// gold_job._deposit ne livre ni les sept sources ni les versionId. Seuls les deux
+// produits sélectionnés peuvent être rapprochés des empreintes de ce reçu de confiance.
+function checkDeposit(
+	proof: ArrayBuffer,
+	cycle: string,
+	systems: number,
+	tracks: string,
+	wind: string
+) {
+	const text = new TextDecoder('utf-8', { fatal: true }).decode(proof);
+	const r = JSON.parse(text);
+	const expected = {
+		schema: 'private-storm-deposit/1',
+		status: 'verified',
+		public_delivery_allowed: false,
+		cycle,
+		systems,
+		members: 3,
+		object_count: 7,
+		wind_leads: 12,
+		tracks_sha256: tracks,
+		wind_sha256: wind
+	};
+	const numbers = [
+		'source_run_id',
+		'source_run_attempt',
+		'rehearsal_run_id',
+		'rehearsal_run_attempt',
+		'bytes_verified'
+	];
+	const commits = ['source_commit', 'rehearsal_commit'];
+	const hashes = [
+		'source_sha256',
+		'rehearsal_sha256',
+		'tracks_version_sha256',
+		'wind_version_sha256'
+	];
+	check(
+		Object.keys(r).length ===
+			Object.keys(expected).length + numbers.length + commits.length + hashes.length &&
+			Object.entries(expected).every(([key, value]) => r[key] === value) &&
+			numbers.every((key) => Number.isSafeInteger(r[key]) && r[key] > 0) &&
+			r.source_run_id !== r.rehearsal_run_id &&
+			// versioned_read._plan borne input.nc et trois paires prévision/métadonnées.
+			bounded(r.bytes_verified, 7, (128 + 3 * (512 + 4)) * 1024 ** 2) &&
+			commits.every((key) => typeof r[key] === 'string' && /^[a-f0-9]{40}$/.test(r[key])) &&
+			hashes.every((key) => digest(r[key])) &&
+			// Objet plat, valeurs sans blancs. Refuser les clés répétées et les entiers arrondis par JSON.parse.
+			JSON.stringify(r) === text.replace(/\s/g, '')
+	);
 }
 function validPublication(value: unknown, init: string) {
 	return (

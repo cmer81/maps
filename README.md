@@ -63,6 +63,7 @@ Avec `npm run dev`, ouvrir `/?storm-preview` en local. Réunir les trois fichier
 
 - Pour `scripts.storms.private_cycle`, choisir `storms.json`, `wind.json` et `report.json`.
 - Pour `scripts.storms.private_gold`, choisir `storms.json`, le `part-0.json` du produit `europe-strong-wind-members` et le reçu final `<run_id>.private.json`.
+- Pour un dépôt privé ARC sans cônes, sélectionner `storms.json`, `part-0.json` et le reçu `storm-gold-check.json` de `scripts.storms.gold_job`. Ce format est réservé au serveur de développement sur `localhost`, `127.0.0.1` ou `[::1]`. Utiliser le reçu original de la tentative vérifiée. Le lecteur rapproche les deux documents, le cycle et les effectifs. Il vérifie la forme des références de source, de recette et de version. Les sept objets sources, les archives GitHub et les identifiants de version ne sont pas fournis pour une vérification indépendante.
 
 Le lecteur compare les deux SHA-256 aux preuves locales. Utiliser des copies de confiance, car les reçus ne sont pas signés. Les URI du catalogue privé ne sont jamais ouvertes. La carte montre les douze échéances de +6 à +72 h du cycle choisi, y compris pour un rejeu historique. Les fichiers ne définissent aucune durée de validité pour un affichage en direct.
 

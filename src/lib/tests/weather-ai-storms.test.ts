@@ -7,6 +7,7 @@ import { stormIdentities } from '../../../vite.config';
 import StormConeLegend from '../components/weather-ai/storm-cone-legend.svelte';
 import StormReadout from '../components/weather-ai/storm-readout.svelte';
 import * as cones from '../weather-ai/storm-cones';
+import * as staging from '../weather-ai/storm-staging';
 import {
 	type StormRun,
 	frame,
@@ -17,6 +18,7 @@ import {
 } from '../weather-ai/storms';
 
 afterEach(() => vi.unstubAllEnvs());
+afterEach(() => vi.unstubAllGlobals());
 afterEach(() => vi.restoreAllMocks());
 
 const init_time = '2026-11-12T00:00:00Z';
@@ -409,6 +411,119 @@ test('refuse la paire sans reçu, les doublons et les fichiers de deux recettes'
 	])
 		await expect(readStorms(selection)).rejects.toThrow();
 });
+
+// Reçu fictif au format de scripts/storms/gold_job.py::_deposit, sans accès à GitHub ou au lac.
+function arc(pair = products([system()])) {
+	vi.stubGlobal('location', new URL('http://127.0.0.1:5173/?storm-preview'));
+	const d = files(pair);
+	const [tracks, grid] = d.gold();
+	const receipt = {
+		schema: 'private-storm-deposit/1',
+		status: 'verified',
+		public_delivery_allowed: false,
+		source_run_id: 40,
+		source_run_attempt: 2,
+		source_commit: 'a'.repeat(40),
+		source_sha256: sha('archive source fictive'),
+		rehearsal_run_id: 41,
+		rehearsal_run_attempt: 1,
+		rehearsal_commit: 'a'.repeat(40),
+		rehearsal_sha256: sha('recette fictive'),
+		cycle: init_time,
+		object_count: 7,
+		bytes_verified: 1200000000,
+		members: 3,
+		systems: pair.t.storms.length,
+		wind_leads: 12,
+		wind_sha256: d.report.sha256['wind.json'],
+		tracks_sha256: d.report.sha256['storms.json'],
+		wind_version_sha256: sha('version fictive du vent'),
+		tracks_version_sha256: sha('version fictive des pistes')
+	};
+	const group = (text = JSON.stringify(receipt)) => [
+		tracks,
+		grid,
+		new File([text], 'storm-gold-check.json')
+	];
+	return { receipt, group };
+}
+test('lit le reçu de dépôt ARC uniquement sur la boucle locale en développement, sans requête', async () => {
+	const network = vi.fn();
+	vi.stubGlobal('fetch', network);
+	const { group, receipt } = arc();
+	// Comme json.dump(sort_keys=True) dans le producteur, séparateurs avec espaces.
+	const text = JSON.stringify(receipt, Object.keys(receipt).sort())
+		.replaceAll('":', '": ')
+		.replaceAll(',', ', ');
+	for (const host of ['127.0.0.1', 'localhost', '[::1]']) {
+		vi.stubGlobal('location', new URL('http://' + host + ':5173/?storm-preview'));
+		const run = await readStorms(group(text).reverse());
+		expect(run.withTable).toBe(false);
+		expect(run.storms).toHaveLength(1);
+	}
+	expect((await readStorms(arc(products()).group())).storms).toHaveLength(0);
+	expect(network).not.toHaveBeenCalled();
+	vi.stubGlobal('location', new URL('https://localhost.example.org/?storm-preview'));
+	await expect(readStorms(group())).rejects.toThrow();
+	vi.stubGlobal('location', new URL('http://localhost:5173/?storm-preview'));
+	vi.spyOn(staging, 'syntheticProducts').mockReturnValue(true);
+	vi.stubEnv('WAI_STORM_STAGING', 'true');
+	await expect(readStorms(group())).rejects.toThrow();
+	vi.stubEnv('WAI_STORM_STAGING', '');
+	vi.stubEnv('DEV', false);
+	await expect(readStorms(group())).rejects.toThrow();
+});
+test('le reçu ARC exige les 21 champs exacts, les deux produits intacts et leurs effectifs', async () => {
+	const { group, receipt } = arc();
+	for (const change of [
+		{ schema: 'private-storm-deposit/2' },
+		{ status: 'pending' },
+		{ public_delivery_allowed: true },
+		{ cycle: '2026-11-12T06:00:00Z' },
+		{ members: 2 },
+		{ object_count: 6 },
+		{ wind_leads: 11 },
+		{ systems: true },
+		{ systems: 0 },
+		{ bytes_verified: 0 },
+		{ bytes_verified: 2 ** 31 },
+		{ source_run_id: -1 },
+		{ rehearsal_run_id: receipt.source_run_id },
+		{ source_run_attempt: '2' },
+		{ rehearsal_run_attempt: false },
+		{ source_commit: 'g'.repeat(40) },
+		{ rehearsal_commit: 1 },
+		{ source_sha256: null },
+		{ rehearsal_sha256: 'abc' },
+		{ tracks_version_sha256: 'v1' },
+		{ wind_version_sha256: undefined },
+		{ tracks_sha256: sha('autres pistes') },
+		{ wind_sha256: sha('autre grille') },
+		{ unexpected: 'extra' }
+	]) {
+		await expect(readStorms(group(JSON.stringify({ ...receipt, ...change })))).rejects.toThrow();
+	}
+	await expect(
+		readStorms(group('{"status":"error",' + JSON.stringify(receipt).slice(1)))
+	).rejects.toThrow();
+	for (const i of [0, 1]) {
+		const edited = group();
+		edited[i] = new File([edited[i], '\n'], edited[i].name);
+		await expect(readStorms(edited)).rejects.toThrow();
+	}
+});
+test('le dépôt ARC ne remplace ni un bilan CPU ni un miroir et refuse tout rejeu de cônes', async () => {
+	const [tracks, grid, proof] = arc().group();
+	await expect(readStorms([tracks, new File([grid], 'wind.json'), proof])).rejects.toThrow();
+	await expect(
+		readStorms([tracks, grid, new File([proof], common.run_id + '.private.json')])
+	).rejects.toThrow();
+	const c = coneCase();
+	c.review();
+	const group = arc(products([c.s])).group();
+	await expect(readStorms(group)).rejects.toThrow();
+	await expect(readStorms([...group, c.group()[3]])).rejects.toThrow();
+});
 test('vérifie les deux empreintes sur les octets originaux avant affichage', async () => {
 	const data = files();
 	for (const group of [data.cpu(), data.gold()])
@@ -479,6 +594,7 @@ test('refuse des produits incohérents même si les empreintes des fichiers conc
 		change(pair);
 		pair.t.strong_wind.sha256 = sha(JSON.stringify(pair.w));
 		await expect(readStorms(files(pair).cpu())).rejects.toThrow();
+		await expect(readStorms(arc(pair).group())).rejects.toThrow();
 	}
 });
 test('retire les deux couches dès le remplacement, sans rétablir une lecture antérieure', async () => {

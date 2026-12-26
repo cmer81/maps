@@ -13,6 +13,7 @@
 		type StormRun,
 		coneDecision,
 		frame,
+		localDepositName,
 		mention,
 		stormSelection
 	} from '$lib/weather-ai/storms';
@@ -26,6 +27,10 @@
 	let threshold = $state(80);
 	let error = $state(false);
 	const approved = coneDecision();
+	const receipt = import.meta.env.DEV && localDepositName();
+	const depositHint = receipt
+		? 'Dépôt Gold privé sans cônes · storms.json, part-0.json et ' + receipt
+		: '';
 	const stamp = new Intl.DateTimeFormat('fr-FR', {
 		timeZone: 'UTC',
 		dateStyle: 'medium',
@@ -144,7 +149,8 @@
 			<p>
 				Cycle CPU · storms.json, wind.json et report.json<br />Miroir Gold · storms.json,
 				part-0.json et le reçu .private.json du cycle
-				{#if approved}<br />Pour les cônes, joindre extratropical-cones-v1.json.{/if}
+				{#if approved}<br />Pour les cônes de ces deux formats, joindre extratropical-cones-v1.json.{/if}
+				{#if depositHint}<br />{depositHint}{/if}
 			</p>
 		{/if}
 	</aside>
