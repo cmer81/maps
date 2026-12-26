@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 
+	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { type GeoJSONSource, Map, type StyleSpecification, setWorkerUrl } from 'maplibre-gl';
 	import worker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 	import 'maplibre-gl/dist/maplibre-gl.css';
@@ -12,14 +14,10 @@
 		coneDecision,
 		frame,
 		mention,
-		palette,
-		phases,
-		scale,
-		stormLabel,
 		stormSelection
 	} from '$lib/weather-ai/storms';
 
-	import StormConeLegend from './storm-cone-legend.svelte';
+	import StormReadout from './storm-readout.svelte';
 
 	let target: HTMLDivElement;
 	let source = $state.raw<GeoJSONSource>();
@@ -28,6 +26,12 @@
 	let threshold = $state(80);
 	let error = $state(false);
 	const approved = coneDecision();
+	const stamp = new Intl.DateTimeFormat('fr-FR', {
+		timeZone: 'UTC',
+		dateStyle: 'medium',
+		timeStyle: 'short'
+	});
+	const date = (value: string) => stamp.format(new Date(value)) + ' UTC';
 	const selection = stormSelection((next, failed) => {
 		run = next;
 		error = failed;
@@ -61,7 +65,7 @@
 
 <div class="preview">
 	<div class="storm-map" bind:this={target}></div>
-	<aside>
+	<aside aria-label="Lecture du cycle privé">
 		<h1>Dépressions européennes</h1>
 		{#if import.meta.env.WAI_STORM_STAGING}
 			<p><strong>Simulation sur données fictives</strong> · Aucune prévision réelle</p>
@@ -71,68 +75,77 @@
 			</p>
 		{/if}
 		<a href="https://vigilance.meteofrance.fr/" target="_blank" rel="noreferrer">{mention}</a>
-		<label
-			>Sélectionner {approved ? 'les fichiers locaux' : 'les trois fichiers locaux'}
-			<input
-				type="file"
-				multiple
-				accept=".json"
-				onchange={(e) => {
-					const files = Array.from(e.currentTarget.files ?? []);
-					e.currentTarget.value = '';
-					void selection.open(files);
-				}}
-			/></label
-		>
-		{#if !run?.withTable}<p>
-				Cycle CPU · storms.json, wind.json et report.json<br />Miroir Gold · storms.json,
-				part-0.json et le reçu .private.json du cycle
-				{#if approved}<br />Pour les cônes, joindre extratropical-cones-v1.json.{/if}
-			</p>{/if}
+		<div class="files">
+			<label class="picker">
+				{run
+					? 'Changer de cycle'
+					: approved
+						? 'Choisir les fichiers locaux'
+						: 'Choisir les trois fichiers locaux'}
+				<input
+					type="file"
+					multiple
+					accept=".json"
+					onchange={(e) => {
+						const files = Array.from(e.currentTarget.files ?? []);
+						e.currentTarget.value = '';
+						void selection.open(files);
+					}}
+				/>
+			</label>
+			{#if run}
+				<button type="button" onclick={selection.clear}>Retirer les deux couches</button>
+			{/if}
+		</div>
 		{#if error}<p role="alert">
 				Fichiers incomplets ou incompatibles. Les deux couches sont masquées.
 			</p>{/if}
 		{#if run}
-			<button type="button" onclick={selection.clear}>Retirer les deux couches</button>
-			<p>Cycle {run.init.replace('T', ' ').slice(0, 16)} UTC</p>
-			<label
-				>Validité {run.leads[hour / 6 - 1].valid_time.replace('T', ' ').slice(0, 16)} UTC · +{hour} h
-				<input type="range" min="6" max="72" step="6" bind:value={hour} /></label
-			>
-			<label
-				>Vent instantané à 10 m · grille 1°
-				<select bind:value={threshold}
-					>{#each [60, 80, 100] as value (value)}<option {value}>≥ {value} km/h</option
-						>{/each}</select
-				></label
-			>
-			<div class="legend">
-				{#each scale as color, i (color)}<span><i style:background={color}></i>{i} sur 3</span
-					>{/each}
+			{@const valid = run.leads[hour / 6 - 1].valid_time}
+			<p>Cycle du {date(run.init)}</p>
+			<div class="timeline">
+				<div class="validity" aria-live="polite" aria-atomic="true">
+					<time datetime={valid}>{date(valid)}</time><strong>+{hour} h</strong>
+				</div>
+				<div class="scrub">
+					<button
+						type="button"
+						aria-label="Échéance précédente"
+						disabled={hour === 6}
+						onclick={() => (hour -= 6)}><ChevronLeft size={20} aria-hidden="true" /></button
+					>
+					<input
+						type="range"
+						min="6"
+						max="72"
+						step="6"
+						bind:value={hour}
+						aria-label="Échéance"
+						aria-valuetext={`+${hour} h, ${date(valid)}`}
+					/>
+					<button
+						type="button"
+						aria-label="Échéance suivante"
+						disabled={hour === 72}
+						onclick={() => (hour += 6)}><ChevronRight size={20} aria-hidden="true" /></button
+					>
+				</div>
 			</div>
-			<p>Nombre de membres atteignant le seuil. Le modèle ne fournit pas de rafales locales.</p>
-			{#each run.storms as storm, n (storm.storm_id)}
-				<h2>
-					{stormLabel(storm, n)} · {storm.members.filter((m) => m.track[hour / 6]).length} sur 3
-				</h2>
-				{#if approved && run.withTable}<StormConeLegend cone={storm.cone} {hour} />{/if}
-				{#each storm.members as member (member.member)}
-					{@const point = member.track[hour / 6]}
-					<p>
-						<i style:background={palette[member.member]}></i>M{member.member}
-						{#if point}
-							· {point.structure_label ? phases[point.structure_label] : 'structure indéterminée'} · {point.mslp_min_hpa.toFixed(
-								1
-							)} hPa
-							<br />Vent max. à 1 000 km ou moins · {point.max_wind10_kmh} km/h
-							{#if point.deepening_24h_hpa !== null}<br />Creusement · {point.deepening_24h_hpa.toFixed(
-									1
-								)} hPa en 24 h{/if}
-						{:else}
-							· suivi terminé{/if}
-					</p>
-				{/each}
-			{:else}<p>Aucune dépression retenue.</p>{/each}
+			<label class="threshold">
+				Vent instantané à 10 m
+				<select bind:value={threshold}>
+					{#each [60, 80, 100] as value (value)}
+						<option {value}>≥ {value} km/h</option>
+					{/each}
+				</select>
+			</label>
+			<StormReadout {run} bind:hour {threshold} />
+		{:else}
+			<p>
+				Cycle CPU · storms.json, wind.json et report.json<br />Miroir Gold · storms.json,
+				part-0.json et le reçu .private.json du cycle
+				{#if approved}<br />Pour les cônes, joindre extratropical-cones-v1.json.{/if}
+			</p>
 		{/if}
 	</aside>
 </div>
@@ -142,77 +155,145 @@
 		position: fixed;
 		inset: 0;
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) 22rem;
+		grid-template-columns: minmax(0, 1fr) 24rem;
+		color-scheme: light;
 		color: #153342;
 		background: #fffdf8;
 		font: 15px/1.45 system-ui;
 	}
-	.storm-map {
-		min-height: 0;
+	.storm-map,
+	aside {
 		min-width: 0;
+		min-height: 0;
 	}
 	aside {
-		padding: 1.2rem;
+		padding: 0 1.2rem 1.2rem;
 		overflow: auto;
 		box-shadow: 0 0 16px #15334220;
 		z-index: 1;
+		scroll-padding-top: 6rem;
 	}
-	h1,
-	h2 {
+	h1 {
+		padding-top: 1rem;
 		font-weight: 700;
 		font-size: 1.25rem;
 	}
-	h2 {
-		font-size: 1rem;
-		border-top: 1px solid #c6d5d9;
-		padding-top: 1rem;
-	}
 	p,
-	label,
 	a {
 		display: block;
-		margin: 0.75rem 0;
+		margin: 0.55rem 0;
+		font-size: 0.875rem;
 	}
 	a {
 		text-decoration: underline;
+		text-underline-offset: 0.15em;
 		color: #00567b;
 	}
-	input,
-	select {
-		display: block;
-		width: 100%;
-		min-height: 44px;
-		accent-color: #175c75;
-	}
-	button,
-	input[type='file'],
-	select {
-		border: 1px solid #8a9ca2;
-		border-radius: 6px;
-		padding: 0.55rem;
-		background: white;
-		margin-top: 0.35rem;
-	}
-	.legend {
+	.files,
+	.scrub,
+	.threshold,
+	.validity {
 		display: flex;
+		align-items: center;
 		justify-content: space-between;
-		font-size: 13px;
+		gap: 0.5rem;
 	}
-	i {
-		display: inline-block;
-		width: 12px;
-		height: 12px;
-		border: 1px solid #506679;
-		border-radius: 3px;
-		margin-right: 4px;
+	.files,
+	.threshold,
+	.validity {
+		flex-wrap: wrap;
 	}
-	@media (max-width: 720px) {
+	.files,
+	.threshold {
+		margin: 0.75rem 0;
+	}
+	.files {
+		font-size: 0.875rem;
+	}
+	.picker,
+	button,
+	select {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		min-height: 44px;
+		border: 1px solid #8199a4;
+		border-radius: 6px;
+		padding: 0.4rem 0.6rem;
+		background: white;
+		cursor: pointer;
+	}
+	.files > * {
+		flex: auto;
+	}
+	.picker {
+		position: relative;
+		overflow: hidden;
+		color: white;
+		background: #154e64;
+		border-color: #154e64;
+	}
+	input[type='file'] {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		opacity: 0;
+		cursor: pointer;
+	}
+	.picker:focus-within,
+	button:focus-visible,
+	select:focus-visible,
+	input[type='range']:focus-visible {
+		outline: 2px solid #00567b;
+		outline-offset: 3px;
+	}
+	.timeline {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		padding: 0.6rem 0;
+		border-block: 1px solid #c6d5d9;
+		background: #fffdf8;
+	}
+	.validity,
+	.threshold {
+		font-weight: 600;
+	}
+	.validity {
+		font-variant-numeric: tabular-nums;
+		margin-bottom: 0.35rem;
+	}
+	.validity strong {
+		color: #00567b;
+	}
+	.scrub button {
+		width: 44px;
+		flex-shrink: 0;
+	}
+	button:disabled {
+		opacity: 0.4;
+		cursor: default;
+	}
+	input[type='range'] {
+		flex: 1;
+		min-height: 44px;
+		min-width: 0;
+		accent-color: #175c75;
+		cursor: pointer;
+	}
+	@media (max-width: 599px), (max-width: 720px) and (orientation: portrait) {
 		.preview {
-			grid-template-columns: 1fr;
-			grid-template-rows: 45dvh 55dvh;
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-rows: 40dvh minmax(0, 1fr);
 		}
 		aside {
-			padding: 1rem;
+			padding: 0 0.9rem max(0.9rem, env(safe-area-inset-bottom));
+		}
+	}
+	@media (max-height: 300px), (max-width: 599px) and (max-height: 540px) {
+		.timeline {
+			position: static;
 		}
 	}
 </style>

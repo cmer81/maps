@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 
 import { stormIdentities } from '../../../vite.config';
 import StormConeLegend from '../components/weather-ai/storm-cone-legend.svelte';
+import StormReadout from '../components/weather-ai/storm-readout.svelte';
 import * as cones from '../weather-ai/storm-cones';
 import {
 	type StormRun,
@@ -311,6 +312,71 @@ test('les membres perdus sortent du décompte, le dénominateur reste trois', as
 	const run = await readStorms(files(products([system()])).cpu());
 	expect(frame(run, 6, 80).features.filter((f) => f.geometry.type === 'Point')).toHaveLength(2);
 	expect(run.storms[0].members).toHaveLength(3);
+});
+function readout(run: StormRun, hour: number, threshold = 80) {
+	const html = render(StormReadout, { props: { run, hour, threshold } }).body;
+	return {
+		html,
+		text: html
+			.replace(/<[^>]+>/g, ' ')
+			.replace(/\s+/g, ' ')
+			.trim()
+	};
+}
+test('la recette distingue les fins de piste et les douze effectifs sans prolonger le dernier centre', async () => {
+	const storm = system();
+	storm.members[0].track.push({
+		...storm.members[0].track[1],
+		lead_hours: 12,
+		valid_time: '2026-11-12T12:00:00Z'
+	});
+	storm.members[0].end_reason = 'filled';
+	storm.members[2].end_reason = 'left_domain';
+	storm.presence.push({ lead_hours: 12, members: 1 });
+	const run = await readStorms(files(products([storm])).cpu());
+	const { html, text } = readout(run, 12);
+	expect(text).toContain('1 membre sur 3');
+	expect(text).toContain('Deux membres au moins sont nécessaires pour un cône');
+	expect(text).toContain('Le creux se comble');
+	expect(text).toContain('Centre perdu');
+	expect(text).toContain('Limite du domaine');
+	expect(text).toContain('À l’analyse uniquement');
+	expect(html).toContain('aria-label="Dernier centre à +6 h pour M1 · Dépression 1"');
+	expect(html).not.toContain('Dernier centre à +0 h');
+	expect(text).toContain('2 1 0 0 0 0 0 0 0 0 0 0');
+	expect(text).not.toContain('Niveau 0,68');
+	expect(readout(run, 6).text).toContain('2 membres sur 3');
+	expect(readout(run, 18).text).toContain('Aucun centre suivi');
+});
+test('les effectifs du vent restent indépendants des trajectoires et du seuil précédent', async () => {
+	const run = await readStorms(files().gold());
+	const { text } = readout(run, 72, 60);
+	expect(text).toContain('Aucune dépression retenue');
+	expect(text).toContain('Vent disponible pour les 3 membres');
+	expect(text).toContain('4 127 0 1 0');
+	expect(text).not.toContain('Aucune maille');
+	expect(readout(run, 72, 80).text).toContain('Aucune maille');
+	expect(readout(run, 66, 60).text).toContain('Aucune maille');
+});
+test('une piste complète conserve son centre et ses mesures à la dernière échéance', async () => {
+	const run = await readStorms(files(products([system()])).cpu());
+	const storm = run.storms[0];
+	const member = storm.members[0];
+	member.end_reason = 'end_of_fields';
+	for (const { lead_hours, valid_time } of run.leads.slice(1)) {
+		member.track.push({
+			...member.track[1],
+			lead_hours,
+			valid_time,
+			deepening_24h_hpa: lead_hours >= 24 ? 0 : null
+		});
+		storm.presence.push({ lead_hours, members: 1 });
+	}
+	const { text } = readout(run, 72);
+	expect(text).toContain('Centre à 48° N · 3° O');
+	expect(text).toContain('Creusement en 24 h · 0 hPa');
+	expect(text).toContain('Dernier centre à +72 h Fin de la prévision');
+	expect(text.match(/Suivi terminé/g)).toHaveLength(2);
 });
 test('refuse la paire sans reçu, les doublons et les fichiers de deux recettes', async () => {
 	const d = files(),

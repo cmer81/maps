@@ -66,6 +66,10 @@ Avec `npm run dev`, ouvrir `/?storm-preview` en local. Réunir les trois fichier
 
 Le lecteur compare les deux SHA-256 aux preuves locales. Utiliser des copies de confiance, car les reçus ne sont pas signés. Les URI du catalogue privé ne sont jamais ouvertes. La carte montre les douze échéances de +6 à +72 h du cycle choisi, y compris pour un rejeu historique. Les fichiers ne définissent aucune durée de validité pour un affichage en direct.
 
+Les flèches et le curseur déplacent les deux couches de six heures. Pour chaque dépression, le tableau compte les membres situant encore le centre. La colonne sélectionnée correspond à l’heure UTC affichée. « Dernier centre » ramène la carte à la dernière position du membre choisi. Un suivi limité à l’analyse ne crée aucune position à +6 h. La proximité de la limite du domaine ne prouve pas une sortie. En dessous de deux membres, aucun cône n’est possible.
+
+Le tableau du vent compte les mailles de 1° où 0, 1, 2 ou 3 membres atteignent le seuil choisi, indépendamment des fins de suivi. Les grilles ne permettent pas d’identifier les membres concernés dans une maille.
+
 Une nouvelle sélection, une erreur ou le bouton « Retirer les deux couches » efface ensemble les trajectoires et le vent. Le lecteur est absent du build public.
 
 Le rattachement des noms reste vide (Weather AI `a5bd2b1`, ADR 0005). En développement, seuls les noms, services, références et identifiants de la table relue peuvent être affichés. La version 1.2.0 exige au moins un identifiant annuel `ecmwf-tf:AAAA:NNX`. Tous les autres cycles restent en 1.1.0.
