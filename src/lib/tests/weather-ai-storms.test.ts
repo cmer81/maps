@@ -337,7 +337,7 @@ test('la recette distingue les fins de piste et les douze effectifs sans prolong
 	const { html, text } = readout(run, 12);
 	expect(text).toContain('1 membre sur 3');
 	expect(text).toContain('Deux membres au moins sont nécessaires pour un cône');
-	expect(text).toContain('Le creux se comble');
+	expect(text).not.toContain('Le creux se comble');
 	expect(text).toContain('Centre perdu');
 	expect(text).toContain('Limite du domaine');
 	expect(text).toContain('À l’analyse uniquement');
@@ -346,8 +346,25 @@ test('la recette distingue les fins de piste et les douze effectifs sans prolong
 	expect(text).toContain('2 1 0 0 0 0 0 0 0 0 0 0');
 	expect(text).not.toContain('Niveau 0,68');
 	expect(readout(run, 6).text).toContain('2 membres sur 3');
+	expect(readout(run, 18).text).toContain('Le creux se comble');
 	expect(readout(run, 18).text).toContain('Aucun centre suivi');
 });
+test.each([
+	['lost', 'Centre perdu'],
+	['filled', 'Le creux se comble'],
+	['left_domain', 'Limite du domaine']
+])(
+	'le motif %s apparaît au premier pas sans centre, six heures après le dernier point',
+	async (reason, label) => {
+		const storm = system();
+		storm.members[2].track.push({ ...storm.members[0].track[1] });
+		storm.presence[1].members = 3;
+		for (const member of storm.members) member.end_reason = reason;
+		const run = await readStorms(files(products([storm])).cpu());
+		expect(readout(run, 6).text).not.toContain(label);
+		expect(readout(run, 12).text).toContain(label);
+	}
+);
 test('les effectifs du vent restent indépendants des trajectoires et du seuil précédent', async () => {
 	const run = await readStorms(files().gold());
 	const { text } = readout(run, 72, 60);
@@ -372,6 +389,7 @@ test('une piste complète conserve son centre et ses mesures à la dernière éc
 		});
 		storm.presence.push({ lead_hours, members: 1 });
 	}
+	expect(readout(run, 66).text).not.toContain('Fin de la prévision');
 	const { text } = readout(run, 72);
 	expect(text).toContain('Centre à 48° N · 3° O');
 	expect(text).toContain('Creusement en 24 h · 0 hPa');

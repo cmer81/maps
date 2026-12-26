@@ -136,7 +136,9 @@
 							onclick={() => (hour = last)}>Dernier centre à +{last} h</button
 						>
 					{/if}
-					{#if hour >= last}<span>{endings[member.end_reason]}</span>{/if}
+					{#if !point || (member.end_reason === 'end_of_fields' && hour === last)}
+						<span>{endings[member.end_reason]}</span>
+					{/if}
 				</div>
 			</div>
 		{/each}
