@@ -41,21 +41,28 @@ type Lead = {
 };
 export type StormRun = { storms: Storm[]; leads: Lead[]; init: string; withTable: boolean };
 // Le rattachement et le vocabulaire proviennent de Weather AI, jamais des fichiers sélectionnés.
-function checkIdentities(storms: Storm[], version: string) {
+function checkIdentities(storms: Storm[], version: string, init: string) {
 	const annual = storms.some((s) => /^ecmwf-tf:[0-9]{4}:[0-9]{2}[A-Z]$/.test(s.storm_id));
 	check(version === (annual ? 'storm-tracks-product/1.2.0' : 'storm-tracks-product/1.1.0'));
 	const table: Record<string, Identity> = JSON.parse(import.meta.env.WAI_STORM_IDENTITIES ?? '{}');
 	check(table);
 	for (const { storm_id: id, official_name: name, public_term } of storms) {
-		const row = Object.values(table).find((r) => r.storm_id === id);
+		// ADR 0005, point 4. Même après un trou, la clé interne date du premier cycle.
+		const binding = Object.entries(table).find(([, r]) => r.storm_id === id);
+		const origin = binding?.[0] ?? id;
+		check(typeof origin === 'string');
+		const match = /^wai-etc:(\d{4})(\d\d)(\d\d)(00|06|12|18):[1-4]$/.exec(origin);
+		check(match);
+		const [, year, month, day, hour] = match;
+		const first = year + '-' + month + '-' + day + 'T' + hour + ':00:00Z';
+		check(
+			Number(year) >= 1940 &&
+				first <= init &&
+				new Date(first).toISOString() === first.replace('Z', '.000Z')
+		);
+		const row = binding?.[1];
 		if (!row) {
-			check(
-				typeof id === 'string' &&
-					/^wai-etc:\d{10}:[1-4]$/.test(id) &&
-					!Object.hasOwn(table, id) &&
-					name === null &&
-					public_term === 'dépression'
-			);
+			check(!Object.hasOwn(table, id) && name === null && public_term === 'dépression');
 			continue;
 		}
 		check(
@@ -212,7 +219,7 @@ export async function readStorms(files: readonly File[]): Promise<StormRun> {
 			storms.length <= 4 &&
 			storms.every((s, i) => i === 0 || s.storm_id > storms[i - 1].storm_id)
 	);
-	checkIdentities(storms, t.schema_version);
+	checkIdentities(storms, t.schema_version, t.init_time);
 	for (const storm of storms) {
 		check(Object.keys(storm).length === 6);
 		check(Array.isArray(storm.members) && storm.members.length === 3);

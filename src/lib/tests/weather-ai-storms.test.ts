@@ -512,6 +512,61 @@ test('le reçu ARC exige les 21 champs exacts, les deux produits intacts et leur
 		await expect(readStorms(edited)).rejects.toThrow();
 	}
 });
+test.each(['2026111212', '2026111218', '2026023000', '2026111103', '1939123118'])(
+	'refuse une identité née après le cycle ou à une date impossible, même avec les SHA du reçu (%s)',
+	async (origin) => {
+		const pair = products([{ ...system(), storm_id: 'wai-etc:' + origin + ':1' }]);
+		const d = files(pair);
+		for (const group of [d.cpu(), d.gold(), arc(pair).group()])
+			await expect(readStorms(group)).rejects.toThrow();
+	}
+);
+
+test('le rattachement fictif à une agence ne masque pas une identité d’origine future', async () => {
+	vi.stubEnv('WAI_STORM_IDENTITIES', JSON.stringify({ 'wai-etc:2026111218:1': former }));
+	const pair = products([{ ...system(), ...former }]);
+	pair.t.schema_version = annual;
+	await expect(readStorms(arc(pair).group())).rejects.toThrow();
+});
+
+test.each([12, 18])(
+	'accepte une identité conservée après %i h, jamais le vent de l’autre cycle',
+	async (gap) => {
+		const old = products([system()]);
+		const next = products([system()]);
+		const valid = (lead: number) =>
+			new Date(Date.parse(init_time) + (gap + lead) * 3600000).toISOString().replace('.000', '');
+		const run = common.run_id.replace('T000000', 'T' + gap + '0000');
+		for (const product of [next.t, next.w]) {
+			product.init_time = valid(0);
+			product.run_id = run;
+		}
+		for (const m of next.t.storms[0].members)
+			for (const p of m.track) p.valid_time = valid(p.lead_hours);
+		for (const l of next.w.leads) l.valid_time = valid(l.lead_hours);
+		for (const threshold of [60, 80] as const) next.w.leads[0].members_above[threshold][0] = 2;
+		next.t.strong_wind.uri = windUri.replace(common.run_id, run);
+		next.t.strong_wind.sha256 = sha(JSON.stringify(next.w));
+		const { group, receipt } = arc(next);
+		const show = vi.fn();
+		const selection = stormSelection(show);
+		await selection.open(files(old).cpu());
+		const commonTime = show.mock.lastCall?.[0].leads[gap / 6].valid_time;
+		await selection.open(group(JSON.stringify({ ...receipt, cycle: valid(0) })));
+		const current: StormRun = show.mock.lastCall?.[0];
+		expect(current.init).toBe(valid(0));
+		expect(current.leads[0].valid_time).toBe(commonTime);
+		expect(current.storms[0].storm_id).toBe(old.t.storms[0].storm_id);
+		expect(frame(current, 6, 80).features.map((f) => f.geometry.type)).toContain('Polygon');
+		// Le reçu et les deux empreintes concordent, mais le vent appartient au cycle suivant.
+		old.t.strong_wind.sha256 = next.t.strong_wind.sha256;
+		await selection.open(arc({ t: old.t, w: next.w }).group());
+		expect(show).toHaveBeenLastCalledWith(undefined, 'error');
+		selection.clear();
+		expect(show).toHaveBeenLastCalledWith(undefined, 'idle');
+	}
+);
+
 test('le dépôt ARC ne remplace ni un bilan CPU ni un miroir et refuse tout rejeu de cônes', async () => {
 	const [tracks, grid, proof] = arc().group();
 	await expect(readStorms([tracks, new File([grid], 'wind.json'), proof])).rejects.toThrow();
