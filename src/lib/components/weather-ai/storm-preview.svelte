@@ -21,11 +21,14 @@
 	import StormReadout from './storm-readout.svelte';
 
 	let target: HTMLDivElement;
-	let source = $state.raw<GeoJSONSource>();
+	let picker: HTMLInputElement;
+	let remove = $state.raw<HTMLButtonElement>();
+	let ready = $state.raw<Map>();
+	let generation = 0;
 	let run = $state.raw<StormRun>();
 	let hour = $state(6);
 	let threshold = $state(80);
-	let error = $state(false);
+	let status = $state('idle');
 	const approved = coneDecision();
 	const receipt = import.meta.env.DEV && localDepositName();
 	const depositHint = receipt
@@ -37,11 +40,16 @@
 		timeStyle: 'short'
 	});
 	const date = (value: string) => stamp.format(new Date(value)) + ' UTC';
-	const selection = stormSelection((next, failed) => {
+	const selection = stormSelection((next, state) => {
+		if (state === 'error' && document.activeElement === remove) picker.focus();
 		run = next;
-		error = failed;
+		status = state;
 		hour = 6;
 	});
+	function clear() {
+		selection.clear();
+		picker.focus();
+	}
 	onMount(() => {
 		setWorkerUrl(worker);
 		const map = new Map({
@@ -51,20 +59,32 @@
 			zoom: 3
 		});
 		map.on('load', () => {
-			map.addSource('storms', {
-				type: 'geojson',
-				data: { type: 'FeatureCollection', features: [] }
-			});
-			for (const layer of stormStyles('storms', !!approved)) map.addLayer(layer);
-			source = map.getSource<GeoJSONSource>('storms');
+			ready = map;
 		});
 		return () => {
 			selection.clear();
+			ready = undefined;
 			map.remove();
 		};
 	});
 	$effect(() => {
-		source?.setData(frame(run, hour, threshold));
+		const map = ready;
+		const current = run;
+		if (!map || !current) return;
+		// Écarter les anciennes tuiles dès le retrait, sans attendre le worker de setData.
+		const id = 'storms-' + ++generation;
+		const layers = stormStyles(id, !!approved);
+		map.addSource(id, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+		for (const layer of layers) map.addLayer(layer);
+		const source = map.getSource<GeoJSONSource>(id);
+		$effect(() => {
+			void source?.setData(frame(current, hour, threshold));
+		});
+		return () => {
+			if (map !== ready) return;
+			for (const layer of layers) map.removeLayer(layer.id);
+			map.removeSource(id);
+		};
 	});
 </script>
 
@@ -82,12 +102,13 @@
 		<a href="https://vigilance.meteofrance.fr/" target="_blank" rel="noreferrer">{mention}</a>
 		<div class="files">
 			<label class="picker">
-				{run
+				{run || status === 'reading'
 					? 'Changer de cycle'
 					: approved
 						? 'Choisir les fichiers locaux'
 						: 'Choisir les trois fichiers locaux'}
 				<input
+					bind:this={picker}
 					type="file"
 					multiple
 					accept=".json"
@@ -98,13 +119,15 @@
 					}}
 				/>
 			</label>
-			{#if run}
-				<button type="button" onclick={selection.clear}>Retirer les deux couches</button>
+			{#if run || status === 'reading'}
+				<button bind:this={remove} type="button" onclick={clear}>Retirer les deux couches</button>
 			{/if}
 		</div>
-		{#if error}<p role="alert">
-				Fichiers incomplets ou incompatibles. Les deux couches sont masquées.
-			</p>{/if}
+		{#if status === 'reading'}
+			<p role="status">Vérification des fichiers en cours. Les deux couches sont masquées.</p>
+		{:else if status === 'error'}
+			<p role="alert">Fichiers incomplets ou incompatibles. Les deux couches sont masquées.</p>
+		{/if}
 		{#if run}
 			{@const valid = run.leads[hour / 6 - 1].valid_time}
 			<p>Cycle du {date(run.init)}</p>

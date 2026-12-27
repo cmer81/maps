@@ -458,22 +458,24 @@ function checkReceipt(
 }
 
 // Un remplacement invalide immédiatement la lecture en cours et les deux couches.
-export function stormSelection(show: (run: StormRun | undefined, failed: boolean) => void) {
+export function stormSelection(
+	show: (run: StormRun | undefined, state: 'idle' | 'reading' | 'error') => void
+) {
 	let pending = 0;
 	function clear() {
 		pending++;
-		show(undefined, false);
+		show(undefined, 'idle');
 	}
 	return {
 		clear,
 		async open(files: readonly File[]) {
-			clear();
-			const id = pending;
+			const id = ++pending;
+			show(undefined, 'reading');
 			try {
 				const run = await readStorms(files);
-				if (id === pending) show(run, false);
+				if (id === pending) show(run, 'idle');
 			} catch {
-				if (id === pending) show(undefined, true);
+				if (id === pending) show(undefined, 'error');
 			}
 		}
 	};

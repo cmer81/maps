@@ -617,6 +617,66 @@ test('retire les deux couches dès le remplacement, sans rétablir une lecture a
 	expect(current).toBeUndefined();
 });
 
+function holdRead(file: File) {
+	const read = file.arrayBuffer.bind(file);
+	const started = Promise.withResolvers<void>();
+	const resume = Promise.withResolvers<void>();
+	vi.spyOn(file, 'arrayBuffer').mockImplementationOnce(async () => {
+		started.resolve();
+		await resume.promise;
+		return read();
+	});
+	return { started: started.promise, resume: resume.resolve };
+}
+
+test.each(['cpu', 'gold', 'arc'] as const)(
+	'masque les deux couches et permet de retirer pendant la lecture du reçu %s',
+	async (kind) => {
+		const pair = products([system()]);
+		for (const threshold of [60, 80] as const) pair.w.leads[0].members_above[threshold][0] = 2;
+		pair.t.strong_wind.sha256 = sha(JSON.stringify(pair.w));
+		const group = kind === 'arc' ? arc(pair).group() : files(pair)[kind]();
+		const gate = holdRead(group[2]);
+		const show = vi.fn();
+		const selection = stormSelection(show);
+		await selection.open(files(pair).cpu());
+		const visible = () =>
+			frame(show.mock.lastCall?.[0], 6, 80).features.map((f) => f.geometry.type);
+		expect(visible()).toEqual(expect.arrayContaining(['Polygon', 'LineString', 'Point']));
+		const reading = selection.open(group);
+		await gate.started;
+		expect(show).toHaveBeenLastCalledWith(undefined, 'reading');
+		expect(visible()).toEqual([]);
+		selection.clear();
+		expect(show).toHaveBeenLastCalledWith(undefined, 'idle');
+		show.mockClear();
+		gate.resume();
+		await reading;
+		expect(show).not.toHaveBeenCalled();
+	}
+);
+
+test.each([true, false])(
+	'ignore le reçu ARC tardif, y compris son erreur, si le nouveau choix est valide = %s',
+	async (valid) => {
+		const { group } = arc();
+		const incoming = group(valid ? '{}' : undefined);
+		const gate = holdRead(incoming[2]);
+		const show = vi.fn();
+		const selection = stormSelection(show);
+		const first = selection.open(incoming);
+		await gate.started;
+		await selection.open(valid ? files().gold() : []);
+		if (valid)
+			expect(show).toHaveBeenLastCalledWith(expect.objectContaining({ storms: [] }), 'idle');
+		else expect(show).toHaveBeenLastCalledWith(undefined, 'error');
+		show.mockClear();
+		gate.resume();
+		await first;
+		expect(show).not.toHaveBeenCalled();
+	}
+);
+
 // Cas fictifs uniquement. Les centres et dispersions sont les sorties de
 // scripts.wn2.calibration.member_summary (pyproj WGS84) pour les positions ci-dessous.
 function coneCase() {
