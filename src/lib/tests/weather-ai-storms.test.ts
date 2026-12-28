@@ -325,6 +325,23 @@ function readout(run: StormRun, hour: number, threshold = 80) {
 			.trim()
 	};
 }
+test('les effectifs sont accessibles au clavier, même agrandis, et le dernier centre conserve le focus', async () => {
+	const run = await readStorms(files(products([system()])).cpu());
+	const { html } = readout(run, 6);
+	const regions = html.match(/<div\b[^>]*role="region"[^>]*>/g) ?? [];
+	expect(regions).toHaveLength(2);
+	for (const region of regions) expect(region).toContain('tabindex="0"');
+	expect(regions[0]).toContain('aria-label="Effectifs du vent"');
+	expect(regions[1]).toContain('aria-label="Suivi des centres · Dépression 1"');
+	const buttons = html.match(/<button\b[^>]*>/g) ?? [];
+	expect(buttons).toHaveLength(2);
+	for (const button of buttons) {
+		expect(button).toContain('aria-disabled="true"');
+		expect(button).not.toMatch(/\sdisabled\b/);
+	}
+	expect(readout(run, 12).html).not.toContain('aria-disabled="true"');
+});
+
 test('la recette distingue les fins de piste et les douze effectifs sans prolonger le dernier centre', async () => {
 	const storm = system();
 	storm.members[0].track.push({

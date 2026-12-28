@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { tick } from 'svelte';
+
 	import {
 		type StormRun,
 		coneDecision,
@@ -30,23 +32,32 @@
 		for (const count of lead.members_above[threshold]) totals[count]++;
 		return totals;
 	});
+	async function showLastCentre(last: number, button: HTMLButtonElement) {
+		if (hour === last) return;
+		hour = last;
+		await tick();
+		if (document.activeElement === button) button.scrollIntoView({ block: 'nearest' });
+	}
 </script>
 
-<table class="wind">
-	<caption>Mailles par nombre de membres à {threshold} km/h ou plus</caption>
-	<thead
-		><tr>
-			{#each scale as color, i (color)}
-				<th scope="col"><i style:background={color}></i>{i} sur 3</th>
-			{/each}
-		</tr></thead
-	>
-	<tbody
-		><tr>
-			{#each cells as count, i (i)}<td>{number(count)}</td>{/each}
-		</tr></tbody
-	>
-</table>
+<!-- svelte-ignore a11y_no_noninteractive_tabindex (Le tableau agrandi défile au clavier.) -->
+<div class="table-scroll" role="region" aria-label="Effectifs du vent" tabindex="0">
+	<table class="wind">
+		<caption>Mailles par nombre de membres à {threshold} km/h ou plus</caption>
+		<thead
+			><tr>
+				{#each scale as color, i (color)}
+					<th scope="col"><i style:background={color}></i>{i} sur 3</th>
+				{/each}
+			</tr></thead
+		>
+		<tbody
+			><tr>
+				{#each cells as count, i (i)}<td>{number(count)}</td>{/each}
+			</tr></tbody
+		>
+	</table>
+</div>
 <div role="status">
 	{#if cells[0] === lead.members_above[threshold].length}
 		<p class="notice">Aucune maille n’atteint {threshold} km/h à +{hour} h.</p>
@@ -64,30 +75,38 @@
 			{stormLabel(storm, n)}
 			<span>{count} {count === 1 ? 'membre' : 'membres'} sur 3</span>
 		</h2>
-		<table>
-			<caption>Membres situant le centre · échéance en heures</caption>
-			<thead>
-				<tr>
-					{#each run.leads as l (l.lead_hours)}
-						<th scope="col" aria-current={l.lead_hours === hour ? 'time' : undefined}
-							>{l.lead_hours}</th
-						>
-					{/each}
-				</tr>
-			</thead>
-			<tbody>
-				<tr>
-					{#each run.leads as l, i (l.lead_hours)}
-						{@const value = storm.presence[i + 1]?.members ?? 0}
-						<td
-							class:current={l.lead_hours === hour}
-							class:absent={!value}
-							class:single={value === 1}>{value}</td
-						>
-					{/each}
-				</tr>
-			</tbody>
-		</table>
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex (Le tableau agrandi défile au clavier.) -->
+		<div
+			class="table-scroll"
+			role="region"
+			aria-label={'Suivi des centres · ' + stormLabel(storm, n)}
+			tabindex="0"
+		>
+			<table>
+				<caption>Membres situant le centre · échéance en heures</caption>
+				<thead>
+					<tr>
+						{#each run.leads as l (l.lead_hours)}
+							<th scope="col" aria-current={l.lead_hours === hour ? 'time' : undefined}
+								>{l.lead_hours}</th
+							>
+						{/each}
+					</tr>
+				</thead>
+				<tbody>
+					<tr>
+						{#each run.leads as l, i (l.lead_hours)}
+							{@const value = storm.presence[i + 1]?.members ?? 0}
+							<td
+								class:current={l.lead_hours === hour}
+								class:absent={!value}
+								class:single={value === 1}>{value}</td
+							>
+						{/each}
+					</tr>
+				</tbody>
+			</table>
+		</div>
 		{#if n === 0}
 			<p class="note">
 				Les points situent les centres à +{hour} h. Chaque trait s’arrête au dernier centre suivi.
@@ -131,9 +150,10 @@
 					{:else}
 						<button
 							type="button"
-							disabled={hour === last}
+							aria-disabled={hour === last}
 							aria-label="Dernier centre à +{last} h pour M{member.member} · {stormLabel(storm, n)}"
-							onclick={() => (hour = last)}>Dernier centre à +{last} h</button
+							onclick={(event) => showLastCentre(last, event.currentTarget)}
+							>Dernier centre à +{last} h</button
 						>
 					{/if}
 					{#if !point || (member.end_reason === 'end_of_fields' && hour === last)}
@@ -148,9 +168,12 @@
 {/each}
 
 <style>
+	.table-scroll {
+		container-type: inline-size;
+		overflow-x: auto;
+	}
 	table {
 		width: 100%;
-		table-layout: fixed;
 		border-spacing: 0;
 		border-collapse: separate;
 		font-variant-numeric: tabular-nums;
@@ -163,13 +186,16 @@
 		color: #435b68;
 	}
 	caption {
+		position: sticky;
+		left: 0;
+		max-width: 100cqi;
 		text-align: left;
 		padding-bottom: 0.4rem;
 		text-wrap: balance;
 	}
 	th,
 	td {
-		padding: 0.2rem 0;
+		padding: 0.2rem 0.18em;
 		font-size: 0.8rem;
 	}
 	th {
@@ -277,16 +303,18 @@
 	}
 	button {
 		min-height: 44px;
+		scroll-margin-block: 0.4rem;
 		cursor: pointer;
 		color: #00567b;
 		text-decoration: underline;
 		text-underline-offset: 0.15em;
 	}
-	button:focus-visible {
+	button:focus-visible,
+	.table-scroll:focus-visible {
 		outline: 2px solid #00567b;
 		outline-offset: 2px;
 	}
-	button:disabled {
+	button[aria-disabled='true'] {
 		color: inherit;
 		cursor: default;
 		text-decoration: none;

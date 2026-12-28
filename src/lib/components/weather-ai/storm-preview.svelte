@@ -29,6 +29,10 @@
 	let hour = $state(6);
 	let threshold = $state(80);
 	let status = $state('idle');
+	let panelHeight = $state(0);
+	let timelineHeight = $state(0);
+	// Garder au moins deux tiers du panneau pour la lecture, même si le texte est agrandi.
+	const stickyTimeline = $derived(!!run && timelineHeight * 3 <= panelHeight);
 	const approved = coneDecision();
 	const receipt = import.meta.env.DEV && localDepositName();
 	const depositHint = receipt
@@ -90,7 +94,11 @@
 
 <div class="preview">
 	<div class="storm-map" bind:this={target}></div>
-	<aside aria-label="Lecture du cycle privé">
+	<aside
+		aria-label="Lecture du cycle privé"
+		bind:clientHeight={panelHeight}
+		style:scroll-padding-top={stickyTimeline ? `calc(${timelineHeight}px + 0.5rem)` : '0.5rem'}
+	>
 		<h1>Dépressions européennes</h1>
 		{#if import.meta.env.WAI_STORM_STAGING}
 			<p><strong>Simulation sur données fictives</strong> · Aucune prévision réelle</p>
@@ -131,7 +139,7 @@
 		{#if run}
 			{@const valid = run.leads[hour / 6 - 1].valid_time}
 			<p>Cycle du {date(run.init)}</p>
-			<div class="timeline">
+			<div class="timeline" class:sticky={stickyTimeline} bind:offsetHeight={timelineHeight}>
 				<div class="validity" aria-live="polite" aria-atomic="true">
 					<time datetime={valid}>{date(valid)}</time><strong>+{hour} h</strong>
 				</div>
@@ -200,7 +208,6 @@
 		overflow: auto;
 		box-shadow: 0 0 16px #15334220;
 		z-index: 1;
-		scroll-padding-top: 6rem;
 	}
 	h1 {
 		padding-top: 1rem;
@@ -277,10 +284,12 @@
 		outline: 2px solid #00567b;
 		outline-offset: 3px;
 	}
-	.timeline {
+	.timeline.sticky {
 		position: sticky;
 		top: 0;
 		z-index: 1;
+	}
+	.timeline {
 		padding: 0.6rem 0;
 		border-block: 1px solid #c6d5d9;
 		background: #fffdf8;
@@ -318,11 +327,6 @@
 		}
 		aside {
 			padding: 0 0.9rem max(0.9rem, env(safe-area-inset-bottom));
-		}
-	}
-	@media (max-height: 300px), (max-width: 599px) and (max-height: 540px) {
-		.timeline {
-			position: static;
 		}
 	}
 </style>
