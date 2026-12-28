@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { weatherAiDisplayed, weatherAiRun } from '$lib/stores/weather-ai';
+	import { weatherAiDisplayed, weatherAiRun, weatherAiStormShown } from '$lib/stores/weather-ai';
 
 	import { CONES_PRODUCT_ID, previousConesNotice } from '$lib/weather-ai/cones';
 
@@ -13,7 +13,8 @@
 	const previous = $derived(cones?.previous);
 	const shown = $derived([
 		...($weatherAiRun?.available ?? []).filter((p) => p.productId !== CONES_PRODUCT_ID),
-		...(cones?.credits ? [cones.credits] : [])
+		...(cones?.credits ? [cones.credits] : []),
+		...($weatherAiStormShown ? [$weatherAiStormShown.pair] : [])
 	]);
 	const attributions = $derived([...new Set(shown.map((p) => p.attribution).filter(Boolean))]);
 	const licenses = $derived([...new Set(shown.map((p) => p.licenseNotice).filter(Boolean))]);

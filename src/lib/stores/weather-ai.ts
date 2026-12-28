@@ -15,6 +15,8 @@ import { time } from './time';
 
 import type { ConesProduct, PreviousCones } from '$lib/weather-ai/cones';
 import type { DisplayedState } from '$lib/weather-ai/displayed';
+import type { StormOptions, StormView } from '$lib/weather-ai/storm-map';
+import type { PublicStormRun } from '$lib/weather-ai/storm-public';
 
 /** Superpositions proposées (les clés `mslp`/`existence` d'anciennes versions sont ignorées). */
 export type WeatherAiOverlay = 'tracks' | 'cones';
@@ -48,13 +50,38 @@ export const weatherAiLayers = persisted<WeatherAiLayers>(
 /** Run affiché. Remplacé d'un bloc (bascule atomique), jamais complété avec un autre run. */
 export const weatherAiRun = writable<LoadedRun | undefined>(undefined);
 
+/** Trajectoires et vents du cycle servi. Retrait atomique, sans mémoire du précédent. */
+export const weatherAiStorms = writable<PublicStormRun | null>(null);
+
+// L'utilisateur choisit ses couches pour cette session seulement.
+export const weatherAiStormOptions = writable<StormOptions>({
+	tracks: false,
+	wind: false,
+	threshold: 80
+});
+export const weatherAiStormShown = writable<StormView | null>(null);
+
 /**
  * Échéance Weather AI correspondant à l'heure de la frise principale : la plus
  * proche inférieure ou égale, avec sa relation (exacte, entre deux échéances,
  * hors horizon).
  */
-export const weatherAiFrame = derived([time, weatherAiRun], ([$time, $run]) =>
-	resolveFrame($run ? runValidTimes($run) : [], $time)
+export const weatherAiFrame = derived(
+	[time, weatherAiRun, weatherAiStorms, weatherAiStormOptions],
+	([$time, $run, pair, options]) => {
+		// Si les cyclones sont désactivés, aucun de leurs fichiers n'est requis.
+		const times =
+			pair &&
+			(options.tracks || options.wind) &&
+			$run?.runId === pair.runId &&
+			$run.snapshotId === pair.snapshotId &&
+			$run.initTime === pair.init
+				? pair.leads.map((l) => l.valid_time)
+				: $run
+					? runValidTimes($run)
+					: [];
+		return resolveFrame(times, $time);
+	}
 );
 
 /** Échéance demandée (`valid_time` ISO UTC du run), absente hors horizon. */
@@ -90,3 +117,14 @@ export const weatherAiCones = writable<{
  * sélection, qui peut ne pas être affichée (chargement, délai dépassé).
  */
 export const weatherAiDisplayed = writable<DisplayedState | null>(null);
+
+// Les mentions communes décrivent une source réellement montée, y compris si
+// seules les couches européennes sont actives.
+export const weatherAiLegend = derived(
+	[weatherAiDisplayed, weatherAiStormShown],
+	([base, eu]): DisplayedState | null =>
+		base ??
+		(eu
+			? { runId: eu.pair.runId, validTime: eu.validTime, initTime: eu.pair.init, demo: false }
+			: null)
+);

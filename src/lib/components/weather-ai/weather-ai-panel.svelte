@@ -6,11 +6,13 @@
 	import {
 		type WeatherAiOverlay,
 		weatherAiCones,
-		weatherAiDisplayed,
 		weatherAiFrame,
 		weatherAiLayers,
+		weatherAiLegend,
 		weatherAiRun,
 		weatherAiStatus,
+		weatherAiStormOptions,
+		weatherAiStorms,
 		weatherAiTime
 	} from '$lib/stores/weather-ai';
 
@@ -28,6 +30,7 @@
 	import { formatUtc } from '$lib/weather-ai/render';
 	import { WIND_CLASSES, buildTracks, msToKmh } from '$lib/weather-ai/tracks';
 
+	import StormControls from './storm-controls.svelte';
 	import WeatherAiMentions from './weather-ai-mentions.svelte';
 
 	import type { Component } from 'svelte';
@@ -58,7 +61,13 @@
 	};
 
 	// Cônes du slot réellement affiché : seule source des mentions et de la calibration.
-	const shownCones = $derived($weatherAiDisplayed?.cones);
+	const withdrawn = $derived(
+		($weatherAiStormOptions.tracks || $weatherAiStormOptions.wind) &&
+			!$weatherAiStorms &&
+			!$weatherAiLayers.tracks &&
+			!$weatherAiLayers.cones
+	);
+	const shownCones = $derived($weatherAiLegend?.cones);
 
 	// Superpositions issues du catalogue : seuls les produits annoncés et connus
 	// sont proposés. Les champs continus (WEATHER_AI_FIELDS) n'en sont pas : ce
@@ -83,7 +92,7 @@
 	// Échéance réellement affichée (suit la frise principale), pour la légende.
 	const summary = $derived(
 		cardSummary(
-			$weatherAiDisplayed,
+			$weatherAiLegend,
 			{ runId: $weatherAiRun?.runId, validTime: $weatherAiTime },
 			$weatherAiStatus,
 			Date.now(),
@@ -159,6 +168,7 @@
 	{/if}
 
 	{#if $weatherAiRun}
+		<StormControls />
 		{#snippet layersBody()}
 			{#each offered as item (item.kind)}
 				{@const Icon = ICONS[item.kind]}
@@ -171,7 +181,10 @@
 				</LayerToggle>
 			{/each}
 		{/snippet}
-		{@render group('Superpositions', layersBody)}
+		{@render group(
+			$weatherAiStorms ? 'Cyclones et zones à surveiller' : 'Superpositions',
+			layersBody
+		)}
 		<p class="-mt-2 px-1 text-[11px] leading-snug text-white/45">
 			Affichables sur n'importe quel modèle de fond. L'échéance suit la frise en bas de l'écran (pas
 			de 6 h depuis l'initialisation du run Weather AI).
@@ -209,7 +222,7 @@
 			{:else}
 				<span class="text-white/55">Aucune donnée Weather AI affichée.</span>
 			{/if}
-			{#if summary.requested}
+			{#if !withdrawn && summary.requested}
 				<span class="text-white/55 tabular-nums"
 					>Échéance demandée {summary.requested.lead} · {summary.requested.utc}{summary.requested
 						.sameRun
@@ -292,7 +305,7 @@
 						{previousConesNotice(shownCones.previous)} Rendu atténué, contour en pointillés ; trajectoires
 						du run affiché.
 					</p>
-					{#if $weatherAiCones?.message && !$weatherAiCones.doc && $weatherAiCones.runId === $weatherAiDisplayed?.runId}
+					{#if $weatherAiCones?.message && !$weatherAiCones.doc && $weatherAiCones.runId === $weatherAiLegend?.runId}
 						<p class="text-[11px] text-white/55">
 							Cônes du run affiché non retenus : {$weatherAiCones.message}.
 						</p>

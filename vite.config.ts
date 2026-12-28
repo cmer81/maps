@@ -1,5 +1,6 @@
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
+import { createHash } from 'node:crypto';
 import { defineConfig, loadEnv } from 'vite';
 
 import type { IncomingMessage, ServerResponse } from 'http';
@@ -33,7 +34,15 @@ const viteServerConfig = (): Plugin => ({
 	}
 });
 
-export default ({ mode }: { mode: string }) => {
+// Projection de official_names.load() et public_term() de Weather AI a5bd2b1.
+// Seule son empreinte est versionnée ici. Une autre projection invalide la recette.
+export function stormIdentities(command: string, mode: string, projection = '{}') {
+	if (command !== 'serve' || mode !== 'development') return '{}';
+	const expected = '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a';
+	return createHash('sha256').update(projection).digest('hex') === expected ? projection : 'null';
+}
+
+export default ({ mode, command }: { mode: string; command: string }) => {
 	process.env = { ...process.env, ...loadEnv(mode, process.cwd()) };
 
 	// Hôtes autorisés à atteindre le dev/preview server, EN PLUS de localhost
@@ -55,6 +64,15 @@ export default ({ mode }: { mode: string }) => {
 	};
 
 	return defineConfig({
+		define: {
+			'import.meta.env.WAI_STORM_IDENTITIES': JSON.stringify(
+				stormIdentities(command, mode, process.env.WAI_STORM_IDENTITIES)
+			),
+			'import.meta.env.WAI_STORM_STAGING': JSON.stringify(
+				process.env.WORKERS_CI === '1' &&
+					process.env.WORKERS_CI_BRANCH === 'feat/europe-storm-preview'
+			)
+		},
 		plugins: [tailwindcss(), sveltekit(), viteServerConfig()],
 		optimizeDeps: {
 			exclude: ['@openmeteo/file-reader', '@openmeteo/file-format-wasm']

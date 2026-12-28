@@ -3,6 +3,9 @@ import LayersPlusIcon from '@lucide/svelte/icons/layers-plus';
 import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
 import TornadoIcon from '@lucide/svelte/icons/tornado';
 
+import { getWeatherAiStormsEnabled } from '$lib/runtime-env';
+import { reviewedPublicTable } from '$lib/weather-ai/storm-public';
+
 import type { SidebarTab } from '$lib/stores/preferences';
 import type { Component } from 'svelte';
 
@@ -33,8 +36,11 @@ export const SIDEBAR_TABS: SidebarTabDef[] = [
 	},
 	{
 		key: 'cyclones',
-		label: 'Cyclones IA',
-		hint: 'Couches expérimentales Weather AI',
+		label: getWeatherAiStormsEnabled() && reviewedPublicTable() ? 'Weather AI' : 'Cyclones IA',
+		hint:
+			getWeatherAiStormsEnabled() && reviewedPublicTable()
+				? 'Cyclones et dépressions européennes'
+				: 'Couches expérimentales Weather AI',
 		icon: TornadoIcon
 	}
 ];
